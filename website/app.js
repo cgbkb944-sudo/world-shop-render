@@ -19,7 +19,15 @@ function renderProducts(){const q=($('#searchProducts').value||'').toLowerCase()
 async function loadProducts(){const grid=$('#productGrid');grid.innerHTML='<div class="loading-card">Загружаем каталог<span class="loader"></span></div>';try{products=await api('/api/products');renderProducts()}catch(e){grid.innerHTML='<div class="empty-card">Не удалось загрузить каталог. Попробуй обновить страницу.</div>';$('#catalogNote').textContent=e.message}}
 function showUser(user){currentUser=user;$('#loginPanel').classList.add('hidden');$('#profilePanel').classList.remove('hidden');$('#profileName').textContent=user.display_name||user.first_name||user.username||'Пользователь';$('#profileHandle').textContent=user.username?'@'+user.username:'Аккаунт Telegram';$('#profileBalance').textContent=Number(user.balance||0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';$('#profileSellerBalance').textContent=Number(user.seller_balance||0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';$('#profileRole').textContent=({owner:'Владелец',admin:'Администратор',support:'Поддержка',seller:'Продавец',user:'Пользователь'})[user.role]||user.role;$('#profileId').textContent=user.telegram_id;$('#avatar').textContent=(user.first_name||user.username||'W').slice(0,1).toUpperCase();if(user.photo_url)$('#avatar').style.backgroundImage='url('+JSON.stringify(user.photo_url)+')';if(user.role==='owner')$('#ownerTools').classList.remove('hidden');else $('#ownerTools').classList.add('hidden');$('#sellerProductTools').classList.toggle('hidden',!['seller','admin','owner'].includes(user.role))}
 async function loadMe(){try{const user=await api('/api/me');if(user&&user.telegram_id)showUser(user)}catch{}}
-window.onTelegramAuth=async function(user){try{const result=await api('/api/auth/telegram',{method:'POST',body:JSON.stringify(user)});showUser(result.user);toast('Вы вошли в WORLD TG SHOP')}catch(e){toast(e.message)}};
+window.onTelegramAuth=async function(user){
+ const token=window.turnstile?.getResponse?.();
+ if(!token){toast('Сначала пройди проверку «Я не робот».');return}
+ try{
+  const result=await api('/api/auth/telegram',{method:'POST',headers:{'X-Turnstile-Token':token},body:JSON.stringify(user)});
+  showUser(result.user);toast('Вы вошли в WORLD TG SHOP');
+ }catch(e){toast(e.message)}
+ finally{window.turnstile?.reset?.()}
+};
 $('#loginTop').addEventListener('click',()=>$('#account').scrollIntoView({behavior:'smooth'}));
 $('#searchProducts').addEventListener('input',renderProducts);
 document.querySelectorAll('.filter').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.filter').forEach(x=>x.classList.remove('active'));b.classList.add('active');currentFilter=b.dataset.filter;renderProducts()}));
