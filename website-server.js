@@ -14,7 +14,7 @@ if(!process.env.DATABASE_URL||!BOT_TOKEN)throw new Error('DATABASE_URL and BOT_T
 app.disable('x-powered-by');app.set('trust proxy',1);app.use((req,res,next)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('Permissions-Policy','camera=(),microphone=(),geolocation=()');res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');next()});
 function limitRequests({windowMs,max,keyPrefix}){return async(req,res,next)=>{const ip=String(req.ip||req.socket.remoteAddress||'unknown').slice(0,96),key=keyPrefix+':'+ip;try{const q=await pool.query(`INSERT INTO web_rate_limits(bucket_key,window_started_at,hits) VALUES($1,NOW(),1) ON CONFLICT(bucket_key) DO UPDATE SET hits=CASE WHEN web_rate_limits.window_started_at<=NOW()-($2*INTERVAL '1 millisecond') THEN 1 ELSE web_rate_limits.hits+1 END,window_started_at=CASE WHEN web_rate_limits.window_started_at<=NOW()-($2*INTERVAL '1 millisecond') THEN NOW() ELSE web_rate_limits.window_started_at END RETURNING hits`,[key,windowMs]);if(Number(q.rows[0].hits)>max)return res.status(429).json({error:'Слишком много запросов. Подождите немного.'});next()}catch(e){console.error('Rate limiter:',e.message);res.status(503).json({error:'Защита запросов временно недоступна.'})}}}
 app.use(express.json({limit:'2mb',verify:(req,res,buf)=>{if(req.originalUrl==='/webhooks/rollypay'||req.originalUrl==='/webhooks/cryptobot')req.rawBody=Buffer.from(buf)}}));
-app.use((req,res,next)=>{if(req.method==='GET'||req.path.startsWith('/webhooks/'))return next();const origin=req.get('origin');if(!origin)return res.status(403).json({error:'Запрос отклонён: отсутствует проверка источника.'});try{const a=new URL(origin);if(a.host!==req.get('host')||!['https:'].includes(a.protocol))return res.status(403).json({error:'Запрос отклонён: неверный источник.'});}catch{return res.status(403).json({error:'Неверный источник запроса.'});}next()});
+app.use((req,res,next)=>{if(req.method==='GET'||req.path.startsWith('/webhooks/'))return next();const origin=req.get('origin');if(!origin)return res.status(403).json({error:'Запрос отклонён: отсутствует проверка источника.'});try{const a=new URL(origin);const originHost=a.host.toLowerCase(),requestHost=String(req.get('host')||'').toLowerCase(),forwardedHost=String(req.get('x-forwarded-host')||'').split(',')[0].trim().toLowerCase();if(a.protocol!=='https:'||(originHost!==requestHost&&originHost!==forwardedHost))return res.status(403).json({error:'Запрос отклонён: неверный источник.'});}catch{return res.status(403).json({error:'Неверный источник запроса.'});}next()});
 app.use('/api/auth/telegram',limitRequests({windowMs:15*60*1000,max:12,keyPrefix:'login'}));
 app.use('/api',limitRequests({windowMs:60*1000,max:180,keyPrefix:'api'}));
 const sha=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -30,16 +30,20 @@ const ownerOnly=(req,res,next)=>String(req.user.telegram_id)===OWNER_ID?next():r
 app.get('/health',async(req,res)=>{try{await pool.query('SELECT 1');res.json({ok:true})}catch{res.status(503).json({ok:false})}});
 async function verifyWebsiteTurnstile(req){
  const secret=String(process.env.TURNSTILE_SECRET||'').trim();
- const hosts=new Set(String(process.env.TURNSTILE_HOSTNAMES||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean));
  const token=String(req.get('x-turnstile-token')||'').trim();
- if(!secret||!hosts.size||!token||token.length>2048)return false;
+ if(!secret||!token||token.length>2048)return false;
  try{
   const response=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
    body:new URLSearchParams({secret,response:token,remoteip:String(req.ip||'')})
   });
   const result=await response.json();
-  return response.ok&&result.success===true&&result.action==='website_login'&&hosts.has(String(result.hostname||'').toLowerCase());
+  const originHost=new URL(req.get('origin')||'').host.toLowerCase();
+  const forwardedHost=String(req.get('x-forwarded-host')||'').split(',')[0].trim().toLowerCase();
+  const requestHost=String(req.get('host')||'').toLowerCase();
+  const verifiedHost=String(result.hostname||'').toLowerCase();
+  const hostMatches=verifiedHost===originHost&&(originHost===requestHost||originHost===forwardedHost);
+  return response.ok&&result.success===true&&result.action==='website_login'&&hostMatches;
  }catch(error){console.warn('Turnstile verification failed:',error.message);return false}
 }
 app.post('/api/auth/telegram',async(req,res)=>{if(!await verifyWebsiteTurnstile(req))return res.status(403).json({error:'Пройди проверку «Я не робот» и повтори вход.'});const identity=verifyTelegramLogin(req.body);if(!identity)return res.status(401).json({error:'Telegram не подтвердил вход. Обнови страницу и попробуй снова.'});try{const role=identity.id===OWNER_ID?'owner':'user';const u=await pool.query(`INSERT INTO users(telegram_id,username,role,display_name,avatar_url) VALUES($1,$2,$3,$4,$5) ON CONFLICT(telegram_id) DO UPDATE SET username=COALESCE(NULLIF(EXCLUDED.username,''),users.username),display_name=COALESCE(users.display_name,EXCLUDED.display_name),avatar_url=COALESCE(EXCLUDED.avatar_url,users.avatar_url),role=CASE WHEN users.telegram_id=$6 THEN 'owner' WHEN users.role='owner' AND users.telegram_id<>$6 THEN 'user' ELSE users.role END,updated_at=NOW() RETURNING telegram_id,username,role,balance,seller_balance,display_name,avatar_url`,[identity.id,identity.username,role,[identity.first_name,identity.last_name].filter(Boolean).join(' '),identity.photo_url,OWNER_ID]);const token=crypto.randomBytes(32).toString('hex');await pool.query('INSERT INTO web_sessions(session_hash,telegram_id,expires_at) VALUES($1,$2,NOW()+INTERVAL \'30 days\')',[sha(token),identity.id]);res.setHeader('Set-Cookie','wts_session='+token+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000');res.json({success:true,user:{...u.rows[0],first_name:identity.first_name,photo_url:identity.photo_url}})}catch(e){console.error('Website login:',e.message);res.status(503).json({error:'Не удалось создать сессию.'})}});
