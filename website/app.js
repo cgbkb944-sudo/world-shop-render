@@ -24,7 +24,10 @@ window.onTelegramAuth=async function(user){
  if(!token){toast('Сначала пройди проверку «Я не робот».');return}
  try{
   const result=await api('/api/auth/telegram',{method:'POST',headers:{'X-Turnstile-Token':token},body:JSON.stringify(user)});
-  showUser(result.user);toast('Вы вошли в WORLD TG SHOP');
+  if(!result?.user?.telegram_id)throw new Error('Telegram подтвердил вход, но профиль не вернулся. Обнови страницу и попробуй снова.');
+  // The server sets the session cookie with this response. Reload the protected route
+  // so the profile is rendered from /api/me using the newly stored cookie.
+  window.location.replace('/profile');
  }catch(e){toast(e.message)}
  finally{window.turnstile?.reset?.()}
 };
