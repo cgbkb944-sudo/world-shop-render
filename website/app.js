@@ -48,7 +48,9 @@ document.querySelector('#productGrid').addEventListener('click',async e=>{
  finally{button.disabled=false;button.textContent='Купить'}
 });
 $('#logoutBtn').addEventListener('click',async()=>{try{await api('/api/logout',{method:'POST',body:'{}'})}catch{}$('#profilePanel').classList.add('hidden');$('#loginPanel').classList.remove('hidden');currentUser=null;toast('Вы вышли из аккаунта')});
-$('#activateKey').addEventListener('click',async()=>{const key=$('#activationKey').value.trim();if(!key)return toast('Введи ключ');const status=$('#keyStatus');status.textContent='Проверяем ключ…';try{const result=await api('/api/key/activate',{method:'POST',body:JSON.stringify({key})});status.textContent=result.type==='topup'?'Баланс пополнен на '+result.amount+' ₽':'Роль аккаунта обновлена: '+result.role;$('#activationKey').value='';await loadMe()}catch(e){status.textContent=e.message}});
+async function activateWebsiteKey(inputId,statusId,buttonId){const input=$('#'+inputId),status=$('#'+statusId),button=$('#'+buttonId);const key=input.value.trim();if(!key)return toast('Введи ключ');button.disabled=true;status.textContent='Проверяем ключ…';try{const result=await api('/api/key/activate',{method:'POST',body:JSON.stringify({key})});status.textContent=result.type==='topup'?'Баланс пополнен на '+result.amount+' ₽':'Роль аккаунта обновлена: '+result.role;input.value='';await loadMe()}catch(e){status.textContent=e.message}finally{button.disabled=false}}
+$('#activateKey').addEventListener('click',()=>activateWebsiteKey('activationKey','keyStatus','activateKey'));
+$('#activateKeyExtra').addEventListener('click',()=>activateWebsiteKey('activationKeyExtra','keyStatusExtra','activateKeyExtra'));
 $('#generateKey').addEventListener('click',async()=>{const role=$('#newKeyRole').value;try{const r=await api('/api/key/generate',{method:'POST',body:JSON.stringify({role})});$('#generatedKey').textContent=r.key;$('#generatedKey').classList.remove('hidden');await navigator.clipboard?.writeText(r.key);toast('Ключ создан'+(navigator.clipboard?' и скопирован':''))}catch(e){toast(e.message)}});
 
 const productImageInput=$('#webProductImage');
