@@ -181,6 +181,41 @@ async function migrateDatabase() {
     setting_value TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`);
+  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS bot_started_at TIMESTAMPTZ");
+  await pool.query(`CREATE TABLE IF NOT EXISTS seller_application_codes (
+    code_hash TEXT PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS seller_applications (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES users(telegram_id),
+    telegram_username TEXT,
+    shop_name TEXT NOT NULL,
+    telegram_channel TEXT NOT NULL DEFAULT '',
+    channel_status TEXT NOT NULL DEFAULT '',
+    categories TEXT NOT NULL,
+    services TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    min_price NUMERIC(18,2) NOT NULL,
+    max_price NUMERIC(18,2) NOT NULL,
+    avg_price NUMERIC(18,2),
+    sales_experience TEXT NOT NULL DEFAULT '',
+    fulfillment_time TEXT NOT NULL DEFAULT '',
+    support_method TEXT NOT NULL DEFAULT '',
+    portfolio_url TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+    activation_key_hash TEXT,
+    reviewed_by BIGINT REFERENCES users(telegram_id),
+    review_note TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reviewed_at TIMESTAMPTZ
+  )`);
+  await pool.query("CREATE INDEX IF NOT EXISTS seller_applications_pending_idx ON seller_applications(status,created_at DESC)");
+
   await pool.query(`CREATE TABLE IF NOT EXISTS promo_codes (id BIGSERIAL PRIMARY KEY,code TEXT NOT NULL UNIQUE,promo_type TEXT NOT NULL CHECK(promo_type IN ('topup','discount_percent','discount_fixed')),value NUMERIC(18,2) NOT NULL CHECK(value>0),max_uses INTEGER NOT NULL DEFAULT 1 CHECK(max_uses>0),uses_count INTEGER NOT NULL DEFAULT 0,expires_at TIMESTAMPTZ,is_active BOOLEAN NOT NULL DEFAULT TRUE,created_by BIGINT NOT NULL REFERENCES users(telegram_id),created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
   await pool.query(`CREATE TABLE IF NOT EXISTS promo_redemptions (id BIGSERIAL PRIMARY KEY,promo_id BIGINT NOT NULL REFERENCES promo_codes(id),user_id BIGINT NOT NULL REFERENCES users(telegram_id),order_id BIGINT,reward_amount NUMERIC(18,2),created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(promo_id,user_id))`);
   await pool.query(`CREATE TABLE IF NOT EXISTS seller_discount_broadcasts (
@@ -378,6 +413,47 @@ app.post('/api/subscription/check',async(req,res)=>{
     const reward=await grantChannelSubscriptionReward(u.id);
     res.json({success:true,rewarded:reward,amount:reward?10:0});
   }catch(e){console.error('Subscription check:',e.message);res.status(503).json({error:'Не удалось проверить подписку. Попробуйте ещё раз.'});}
+});
+app.post('/api/seller-applications', async (req,res) => {
+  const b=req.body||{}, code=String(b.application_code||'').trim().toUpperCase();
+  const clean=(v,n)=>String(v??'').trim().slice(0,n);
+  const shop=clean(b.shop_name,80),channel=clean(b.telegram_channel,180),channelStatus=clean(b.channel_status,20);
+  const categories=clean(b.categories,180),services=clean(b.services,1800),currency=clean(b.currency,8);
+  const min=Number(b.min_price),max=Number(b.max_price),avg=b.avg_price==null||b.avg_price===''?null:Number(b.avg_price);
+  if(!/^WTS-APPLY-[A-F0-9]{12}$/.test(code))return res.status(400).json({error:'Сначала откройте бота, нажмите /start, затем отправьте /apply и вставьте полученный код.'});
+  if(shop.length<2||categories.length<3||services.length<10||!['RUB','BYN','USDT','TON','XTR'].includes(currency)||!Number.isFinite(min)||!Number.isFinite(max)||min<=0||max<min||max>1e8||(avg!==null&&(!Number.isFinite(avg)||avg<min||avg>max)))return res.status(400).json({error:'Проверьте название магазина, описание и диапазон цен.'});
+  const db=await pool.connect();let application;
+  try{
+    await db.query('BEGIN');
+    const c=await db.query('SELECT telegram_id FROM seller_application_codes WHERE code_hash=$1 AND used_at IS NULL AND expires_at>NOW() FOR UPDATE',[hashKey(code)]);
+    if(!c.rowCount)throw new Error('Код недействителен, уже использован или истёк. Запустите /apply в боте ещё раз.');
+    const telegramId=String(c.rows[0].telegram_id);
+    const u=await db.query('SELECT username,bot_started_at FROM users WHERE telegram_id=$1',[telegramId]);
+    if(!u.rowCount||!u.rows[0].bot_started_at)throw new Error('Сначала нажмите /start в @World_tg_shop_bot.');
+    const ins=await db.query(`INSERT INTO seller_applications
+      (telegram_id,telegram_username,shop_name,telegram_channel,channel_status,categories,services,currency,min_price,max_price,avg_price,sales_experience,fulfillment_time,support_method,portfolio_url,notes)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+      RETURNING id`,
+      [telegramId,u.rows[0].username||'',shop,channel,channelStatus,categories,services,currency,min,max,avg,clean(b.sales_experience,60),clean(b.fulfillment_time,80),clean(b.support_method,80),clean(b.portfolio_url,220),clean(b.notes,1200)]);
+    application={id:ins.rows[0].id,telegramId,username:u.rows[0].username||'',shop,channel,categories,services,currency,min,max,avg};
+    await db.query('UPDATE seller_application_codes SET used_at=NOW() WHERE code_hash=$1',[hashKey(code)]);
+    await db.query('COMMIT');
+  }catch(e){await db.query('ROLLBACK');return res.status(400).json({error:e.message||'Не удалось сохранить заявку.'});}
+  finally{db.release();}
+  const summary='🆕 ЗАЯВКА ПРОДАВЦА #'+application.id+
+    '\\nМагазин: '+application.shop+'\\nTelegram: '+(application.username?'@'+application.username:'ID '+application.telegramId)+
+    '\\nКанал: '+(application.channel||'не указан')+'\\nКатегории: '+application.categories+
+    '\\nОписание: '+application.services.slice(0,900)+'\\nЦены: '+application.min+'–'+application.max+' '+application.currency+
+    (application.avg?'\\nСредняя цена: '+application.avg+' '+application.currency:'');
+  let notificationSent=false;
+  try{
+    await telegramRequest('sendMessage',{chat_id:OWNER_TELEGRAM_ID,text:summary.slice(0,3800),reply_markup:{inline_keyboard:[[
+      {text:'✅ Принять',callback_data:'seller:approve:'+application.id},
+      {text:'❌ Отклонить',callback_data:'seller:reject:'+application.id}
+    ]]}});
+    notificationSent=true;
+  }catch(e){console.error('Seller application owner notification:',e.message);}
+  res.json({success:true,id:application.id,notification_sent:notificationSent,message:notificationSent?'Заявка отправлена владельцу на рассмотрение.':'Заявка сохранена, но уведомление владельцу не доставлено. Повторите /sellerapplications в боте.'});
 });
 app.use('/api',auth);
 app.post('/api/promos/create',roles('owner','admin','support'),async(req,res)=>{const type=String(req.body?.type||''),value=Number(req.body?.value),maxUses=Number(req.body?.max_uses||1),hours=Number(req.body?.expires_hours??(Number(req.body?.expires_days||0)*24));if(!['topup','discount_percent','discount_fixed'].includes(type)||!Number.isFinite(value)||value<=0||value>(type==='discount_percent'?100:1000000)||!Number.isInteger(maxUses)||maxUses<1||maxUses>100000||!Number.isInteger(hours)||hours<0||hours>87600)return res.status(400).json({error:'Проверьте тип, значение, лимит и срок действия (в часах).'});const code='WTS-'+crypto.randomBytes(5).toString('hex').toUpperCase();try{const q=await pool.query('INSERT INTO promo_codes(code,promo_type,value,max_uses,expires_at,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING code,promo_type,value,max_uses,expires_at',[code,type,value,maxUses,hours?new Date(Date.now()+hours*3600000):null,req.user.telegram_id]);res.json({success:true,promo:q.rows[0]});}catch(e){console.error('Promo create:',e.message);res.status(503).json({error:'Не удалось создать промокод.'});}});
@@ -1123,7 +1199,36 @@ async function botScreen(action,id) {
 async function handleTelegramBotCallback(query) {
   const chatId=query.message?.chat?.id,messageId=query.message?.message_id,userId=query.from?.id;
   if(!chatId||!userId){await telegramRequest('answerCallbackQuery',{callback_query_id:query.id});return;}
-  const action=String(query.data||'').replace(/^bot:/,'');
+  const rawAction=String(query.data||'');
+  if(rawAction.startsWith('seller:')){
+    const parts=rawAction.split(':'),decision=parts[1],applicationId=Number(parts[2]);
+    if(String(userId)!==String(OWNER_TELEGRAM_ID)||!['approve','reject'].includes(decision)||!Number.isSafeInteger(applicationId)||applicationId<1){
+      await telegramRequest('answerCallbackQuery',{callback_query_id:query.id,text:'Только владелец может обработать заявку.',show_alert:true});return;
+    }
+    const db=await pool.connect();let applicantId=null,key=null;
+    try{
+      await db.query('BEGIN');
+      const q=await db.query("SELECT id,telegram_id,shop_name,status FROM seller_applications WHERE id=$1 AND status='pending' FOR UPDATE",[applicationId]);
+      if(!q.rowCount){await db.query('ROLLBACK');await telegramRequest('answerCallbackQuery',{callback_query_id:query.id,text:'Заявка уже обработана или не найдена.',show_alert:true});return;}
+      applicantId=String(q.rows[0].telegram_id);
+      if(decision==='approve'){
+        key='WTS-SELLER-'+crypto.randomBytes(12).toString('hex').toUpperCase();
+        await db.query('INSERT INTO activation_keys(key_hash,role,created_by) VALUES($1,\'seller\',$2)',[hashKey(key),OWNER_TELEGRAM_ID]);
+        await db.query("UPDATE seller_applications SET status='approved',activation_key_hash=$1,reviewed_by=$2,reviewed_at=NOW() WHERE id=$3",[hashKey(key),OWNER_TELEGRAM_ID,applicationId]);
+      }else{
+        await db.query("UPDATE seller_applications SET status='rejected',reviewed_by=$1,reviewed_at=NOW() WHERE id=$2",[OWNER_TELEGRAM_ID,applicationId]);
+      }
+      await db.query('COMMIT');
+    }catch(e){await db.query('ROLLBACK');console.error('Seller application decision:',e.message);await telegramRequest('answerCallbackQuery',{callback_query_id:query.id,text:'Ошибка обработки заявки.',show_alert:true});return;}
+    finally{db.release();}
+    await telegramRequest('answerCallbackQuery',{callback_query_id:query.id,text:decision==='approve'?'Продавец одобрен':'Заявка отклонена'});
+    await telegramRequest('editMessageReplyMarkup',{chat_id:chatId,message_id:messageId,reply_markup:{inline_keyboard:[]} }).catch(()=>{});
+    if(decision==='approve')await telegramRequest('sendMessage',{chat_id:applicantId,text:'🎉 Ваша заявка продавца WORLD TG SHOP одобрена!\\n\\nВаш персональный ключ активации:\\n'+key+'\\n\\nОткройте Mini App и активируйте ключ в профиле.'}).catch(e=>console.error('Seller approval notification:',e.message));
+    else await telegramRequest('sendMessage',{chat_id:applicantId,text:'К сожалению, ваша заявка продавца WORLD TG SHOP отклонена. Вы можете связаться с поддержкой для уточнения деталей.'}).catch(e=>console.error('Seller rejection notification:',e.message));
+    await sendBotText(chatId,'Заявка #'+applicationId+(decision==='approve'?' одобрена. Ключ отправлен заявителю.':' отклонена.'));
+    return;
+  }
+  const action=rawAction.replace(/^bot:/,'');
   if(action.startsWith('support:action:')){
     const parts=action.split(':');
     const decision=parts[2]==='approve'?'approved':parts[2]==='reject'?'rejected':null;
@@ -1204,8 +1309,23 @@ async function handleTelegramBotMessage(message) {
     }
     return;
   }
-  const known=await pool.query('SELECT role FROM users WHERE telegram_id=$1',[id]);
+  const known=await pool.query('SELECT role,bot_started_at FROM users WHERE telegram_id=$1',[id]);
   const currentRole=isOwner?'owner':(known.rows[0]?.role||'user');
+  if(command==='/apply'){
+    if(!known.rows[0]?.bot_started_at){await sendBotText(chatId,'Сначала нажмите /start, чтобы бот мог отправлять вам ответы по заявке.');return;}
+    const code='WTS-APPLY-'+crypto.randomBytes(6).toString('hex').toUpperCase();
+    await pool.query('INSERT INTO seller_application_codes(code_hash,telegram_id,expires_at) VALUES($1,$2,NOW()+INTERVAL \'30 minutes\')',[hashKey(code),id]);
+    const applicationUrl=String(process.env.SELLER_APPLICATION_URL||'https://world-shop-sellers.cgbkb944.workers.dev/').trim();
+    await sendBotText(chatId,'✅ Вы начали подачу заявки продавца.\\n\\nКод для анкеты (действует 30 минут):\\n'+code+'\\n\\nОткройте форму и вставьте этот код. Ответ по заявке придёт сюда, в этот чат.\\n\\n'+applicationUrl,{inline_keyboard:[[{text:'📝 Открыть анкету продавца',url:applicationUrl}]]});
+    return;
+  }
+  if(command==='/sellerapplications'){
+    if(currentRole!=='owner'){await sendBotText(chatId,'Команда доступна только владельцу.');return;}
+    const q=await pool.query("SELECT id,shop_name,telegram_username,categories,currency,min_price,max_price FROM seller_applications WHERE status='pending' ORDER BY created_at ASC LIMIT 20");
+    if(!q.rowCount){await sendBotText(chatId,'Ожидающих заявок нет.');return;}
+    for(const a of q.rows)await telegramRequest('sendMessage',{chat_id:chatId,text:'Заявка #'+a.id+'\\nМагазин: '+a.shop_name+'\\nTelegram: '+(a.telegram_username?'@'+a.telegram_username:'не указан')+'\\nКатегории: '+a.categories+'\\nЦена: '+a.min_price+'–'+a.max_price+' '+a.currency,reply_markup:{inline_keyboard:[[{text:'✅ Принять',callback_data:'seller:approve:'+a.id},{text:'❌ Отклонить',callback_data:'seller:reject:'+a.id}]]}});
+    return;
+  }
   if(command==='/promocreate'){
     if(!['owner','admin','support'].includes(currentRole)){await sendBotText(chatId,'Недостаточно прав для создания промокодов.');return;}
     const parts=text.split(/\s+/),type=String(parts[1]||''),value=Number(parts[2]),maxUses=Number(parts[3]||1),hours=Number(parts[4]||0);
@@ -1304,7 +1424,7 @@ async function handleTelegramBotMessage(message) {
   }
   if(!['/start','/shop','/help','/balance','/profile','/support','/orders'].includes(command))return;
   const username=String(from.username||'').slice(0,64),role=isOwner?'owner':'user';
-  await pool.query("INSERT INTO users (telegram_id,username,role) VALUES ($1,$2,$3) ON CONFLICT (telegram_id) DO UPDATE SET username=EXCLUDED.username,role=CASE WHEN users.telegram_id=$4 THEN 'owner' ELSE users.role END,updated_at=NOW()",[id,username,role,OWNER_TELEGRAM_ID]);
+  await pool.query("INSERT INTO users (telegram_id,username,role,bot_started_at) VALUES ($1,$2,$3,NOW()) ON CONFLICT (telegram_id) DO UPDATE SET username=EXCLUDED.username,role=CASE WHEN users.telegram_id=$4 THEN 'owner' ELSE users.role END,bot_started_at=COALESCE(users.bot_started_at,NOW()),updated_at=NOW()",[id,username,role,OWNER_TELEGRAM_ID]);
   if(!isOwner&&subscriptionGateEnabled()&&!await checkRequiredChannelMembership(id)){
     await sendBotText(chatId,'🔒 Чтобы пользоваться WORLD TG SHOP, сначала подпишитесь на наш Telegram-канал. После проверки откроется полный доступ, а на баланс один раз начислится бонус 10 ₽.',subscriptionGateMarkup());return;
   }
@@ -1338,7 +1458,9 @@ async function registerTelegramWebhook() {
     {command:'balance',description:'Проверить баланс'},
     {command:'orders',description:'Мои заказы'},
     {command:'help',description:'Помощь и список команд'},
-    {command:'support',description:'Поддержка'}
+    {command:'support',description:'Поддержка'},
+    {command:'apply',description:'Начать заявку продавца'},
+    {command:'sellerapplications',description:'Заявки продавцов (владелец)'}
   ]});
   await optionalTelegramSetup('Mini App menu','setChatMenuButton',{menu_button:{type:'web_app',text:'Открыть магазин',web_app:{url:appOrigin}}});
   console.log('Telegram webhook registered; optional bot profile settings attempted');
