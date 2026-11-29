@@ -1202,7 +1202,7 @@ async function handleTelegramBotCallback(query) {
   const rawAction=String(query.data||'');
   if(rawAction.startsWith('seller:')){
     const parts=rawAction.split(':'),decision=parts[1],applicationId=Number(parts[2]);
-    if(String(userId)!==String(OWNER_TELEGRAM_ID)||!['approve','reject'].includes(decision)||!Number.isSafeInteger(applicationId)||applicationId<1){
+    if((String(userId)!==String(OWNER_TELEGRAM_ID)&&await userRole(userId)!=='owner')||!['approve','reject'].includes(decision)||!Number.isSafeInteger(applicationId)||applicationId<1){
       await telegramRequest('answerCallbackQuery',{callback_query_id:query.id,text:'Только владелец может обработать заявку.',show_alert:true});return;
     }
     const db=await pool.connect();let applicantId=null,key=null;
@@ -1300,7 +1300,7 @@ async function handleTelegramBotMessage(message) {
   const chatId=message.chat?.id,from=message.from;
   if(!chatId||!from?.id)return;
   const text=String(message.text||message.caption||'').trim(),command=(text.split(/\s+/)[0]||'').split('@')[0].toLowerCase();
-  const id=String(from.id),isOwner=id===OWNER_TELEGRAM_ID;
+  const id=String(from.id); let isOwner=id===OWNER_TELEGRAM_ID;
   if(await supportService.handleBotMessage(message,{pool,telegramRequest,ownerId:OWNER_TELEGRAM_ID}))return;
   if(message.chat?.type!=='private'){
     if(isOwner&&command==='/setreportgroup'){
@@ -1310,6 +1310,7 @@ async function handleTelegramBotMessage(message) {
     return;
   }
   const known=await pool.query('SELECT role,bot_started_at FROM users WHERE telegram_id=$1',[id]);
+  isOwner=isOwner||known.rows[0]?.role==='owner';
   const currentRole=isOwner?'owner':(known.rows[0]?.role||'user');
   if(command==='/apply'){
     if(!known.rows[0]?.bot_started_at){await sendBotText(chatId,'Сначала нажмите /start, чтобы бот мог отправлять вам ответы по заявке.');return;}
