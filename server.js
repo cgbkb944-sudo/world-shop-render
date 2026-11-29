@@ -440,11 +440,35 @@ app.post('/api/seller-applications', async (req,res) => {
     await db.query('COMMIT');
   }catch(e){await db.query('ROLLBACK');return res.status(400).json({error:e.message||'Не удалось сохранить заявку.'});}
   finally{db.release();}
-  const summary='🆕 ЗАЯВКА ПРОДАВЦА #'+application.id+
-    '\\nМагазин: '+application.shop+'\\nTelegram: '+(application.username?'@'+application.username:'ID '+application.telegramId)+
-    '\\nКанал: '+(application.channel||'не указан')+'\\nКатегории: '+application.categories+
-    '\\nОписание: '+application.services.slice(0,900)+'\\nЦены: '+application.min+'–'+application.max+' '+application.currency+
-    (application.avg?'\\nСредняя цена: '+application.avg+' '+application.currency:'');
+  const summary=[
+    '🆕 ЗАЯВКА ПРОДАВЦА №'+application.id,
+    '',
+    '━━━━━━━━━━━━━━━━━━',
+    '🏪 МАГАЗИН',
+    application.shop,
+    '',
+    '👤 TELEGRAM',
+    application.username?'@'+application.username:'ID '+application.telegramId,
+    '',
+    '📢 КАНАЛ',
+    application.channel||'Не указан',
+    '',
+    '🗂 КАТЕГОРИИ',
+    application.categories,
+    '',
+    '📝 ОПИСАНИЕ ТОВАРОВ И УСЛУГ',
+    application.services.slice(0,900),
+    '',
+    '💰 ЦЕНОВОЙ ДИАПАЗОН',
+    application.min+' — '+application.max+' '+application.currency,
+    'Средняя цена: '+(application.avg?application.avg+' '+application.currency:'не указана'),
+    '',
+    '🤖 ПРЕДВАРИТЕЛЬНАЯ ПРОВЕРКА ИИ',
+    'Ожидает подключения AI-модуля',
+    '',
+    '━━━━━━━━━━━━━━━━━━',
+    'Решение принимает владелец.'
+  ].join('\\n');
   let notificationSent=false;
   try{
     await telegramRequest('sendMessage',{chat_id:OWNER_TELEGRAM_ID,text:summary.slice(0,3800),reply_markup:{inline_keyboard:[[
