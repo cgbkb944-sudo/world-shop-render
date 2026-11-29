@@ -1443,7 +1443,8 @@ async function handleTelegramBotMessage(message) {
 }
 async function registerTelegramWebhook() {
   if(!appOrigin||!process.env.TELEGRAM_WEBHOOK_SECRET){console.warn('Telegram webhook not registered: APP_ORIGIN or TELEGRAM_WEBHOOK_SECRET is missing');return;}
-  const webhookOrigin=String(process.env.TELEGRAM_WEBHOOK_ORIGIN||'https://world-shop-render.onrender.com').trim().replace(/\\/$/,'');
+  let webhookOrigin=String(process.env.TELEGRAM_WEBHOOK_ORIGIN||'https://world-shop-render.onrender.com').trim();
+  while(webhookOrigin.endsWith('/')) webhookOrigin=webhookOrigin.slice(0,-1);
   const url=new URL('/webhooks/telegram',webhookOrigin).toString();
   await telegramRequest('setWebhook',{url,secret_token:process.env.TELEGRAM_WEBHOOK_SECRET,allowed_updates:['message','pre_checkout_query','callback_query'],drop_pending_updates:false});
   const optionalTelegramSetup = async (label, method, params) => {
