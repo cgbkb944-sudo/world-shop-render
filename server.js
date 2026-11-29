@@ -415,7 +415,7 @@ app.post('/api/subscription/check',async(req,res)=>{
   }catch(e){console.error('Subscription check:',e.message);res.status(503).json({error:'Не удалось проверить подписку. Попробуйте ещё раз.'});}
 });
 app.post('/api/seller-applications', async (req,res) => {
-  const b=req.body||{}, code=String(b.application_code||'').trim().toUpperCase();
+  const b=req.body||{}, code=String(b.application_token||b.application_code||'').trim().toUpperCase();
   const clean=(v,n)=>String(v??'').trim().slice(0,n);
   const shop=clean(b.shop_name,80),channel=clean(b.telegram_channel,180),channelStatus=clean(b.channel_status,20);
   const categories=clean(b.categories,180),services=clean(b.services,1800),currency=clean(b.currency,8);
@@ -1317,7 +1317,7 @@ async function handleTelegramBotMessage(message) {
     const code='WTS-APPLY-'+crypto.randomBytes(6).toString('hex').toUpperCase();
     await pool.query('INSERT INTO seller_application_codes(code_hash,telegram_id,expires_at) VALUES($1,$2,NOW()+INTERVAL \'30 minutes\')',[hashKey(code),id]);
     const applicationUrl=String(process.env.SELLER_APPLICATION_URL||'https://world-shop-sellers.cgbkb944.workers.dev/').trim();
-    await sendBotText(chatId,'✅ Вы начали подачу заявки продавца.\\n\\nКод для анкеты (действует 30 минут):\\n'+code+'\\n\\nОткройте форму и вставьте этот код. Ответ по заявке придёт сюда, в этот чат.\\n\\n'+applicationUrl,{inline_keyboard:[[{text:'📝 Открыть анкету продавца',url:applicationUrl}]]});
+    await sendBotText(chatId,'✅ Вы можете заполнить анкету продавца WORLD TG SHOP.\\n\\nСсылка уже привязана к вашему Telegram. Просто откройте форму — вводить код вручную не нужно. Срок действия ссылки: 30 минут. Ответ по заявке придёт сюда, в этот чат.',{inline_keyboard:[[{text:'📝 Заполнить анкету продавца',url:applicationUrl+'?application_token='+encodeURIComponent(code)}]]});
     return;
   }
   if(command==='/sellerapplications'){
