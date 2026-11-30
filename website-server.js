@@ -179,7 +179,7 @@ app.post('/api/buy',webAuth,async(req,res)=>{
         }else await sendTelegram(staffId,staffText,staffMarkup);
       }catch(e){console.error('Website staff order notification ('+staffId+'):',e.message);try{await sendTelegram(staffId,staffText,staffMarkup)}catch(fallback){console.error('Website staff text fallback ('+staffId+'):',fallback.message)}}
     });
-    await Promise.all([
+    Promise.all([
       sendTelegram(product.seller_id,sellerText).catch(e=>console.error('Website seller notification:',e.message)),
       sendTelegram(req.user.telegram_id,buyerText).catch(e=>console.error('Website buyer notification:',e.message)),
       ...notifyStaff
