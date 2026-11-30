@@ -252,6 +252,13 @@ async function migrateDatabase() {
 }
 
 app.disable('x-powered-by');
+// Provider endpoint validation: keep webhook URLs directly on Render.
+// GET/HEAD checks must not enter payment processing; only signed POST events do.
+for (const path of ['/webhooks/cryptobot','/webhooks/rollypay']) {
+  app.get(path, (req,res) => res.status(200).json({ ok:true, service:'world-tg-shop', provider:path.includes('cryptobot')?'cryptobot':'rollypay', mode:'webhook-endpoint-check' }));
+  app.head(path, (req,res) => res.sendStatus(200));
+  app.options(path, (req,res) => res.set('Allow','GET, HEAD, OPTIONS, POST').sendStatus(200));
+}
 app.post('/webhooks/cryptobot', express.raw({ type: 'application/json', limit: '64kb' }), async (req,res) => {
   try { await handleCryptoPayWebhook(req,res); }
   catch (e) { console.error('Crypto Pay webhook:', e.message); res.sendStatus(500); }
