@@ -903,7 +903,7 @@ async function requestProductDeletion(id){
  if(reason.trim().length<5){alert('Причина должна содержать не менее 5 символов.');return;}
  try{const r=await jsonPost('/api/products/delete-request',{product_id:id,reason:reason.trim()}),d=await r.json();if(!r.ok)throw new Error(d.error||'Ошибка');loadManageProducts();loadModeration();loadProducts();alert(d.message||'Товар заморожен, запрос отправлен владельцу.');}catch(e){alert(e.message);}
 }
-async async function loadModeration(){
+async function loadModeration(){
  const box=document.getElementById('moderation-list');if(!box)return;
  try{
   const r=await apiFetch('/api/moderation/pending'),rows=await r.json();if(!r.ok)throw new Error(rows.error||'Ошибка');
