@@ -1269,7 +1269,7 @@ async function handleTelegramBotCallback(query) {
     await telegramRequest('answerCallbackQuery',{callback_query_id:query.id,text:decision==='approve'?'Продавец одобрен':'Заявка отклонена'});
     await telegramRequest('editMessageReplyMarkup',{chat_id:chatId,message_id:messageId,reply_markup:{inline_keyboard:[]} }).catch(()=>{});
     if(decision==='approve')await telegramRequest('sendMessage',{chat_id:applicantId,parse_mode:'HTML',disable_web_page_preview:true,text:'🎉 <b>ВАША ЗАЯВКА ОДОБРЕНА!</b>\n\nДобро пожаловать в команду продавцов <b>WORLD TG SHOP</b>!\n\n🔑 <b>Ваш персональный ключ активации:</b>\n<code>'+escapeTelegramHtml(key)+'</code>\n\n📲 <b>Что делать дальше?</b>\n1. Откройте Mini App WORLD TG SHOP.\n2. Перейдите в профиль.\n3. Найдите активацию ключа продавца и вставьте ключ выше.\n4. После активации вам станут доступны инструменты продавца.'+SELLER_CONTACTS_HTML}).catch(e=>console.error('Seller approval notification:',e.message));
-    else await telegramRequest('sendMessage',{chat_id:applicantId,parse_mode:'HTML',disable_web_page_preview:true,text:'❌ <b>ЗАЯВКА НЕ ОДОБРЕНА</b>\\n\\nК сожалению, заявка продавца WORLD TG SHOP отклонена. Если хотите уточнить причину или подать заявку повторно, свяжитесь с администрацией.'+SELLER_CONTACTS_HTML}).catch(e=>console.error('Seller rejection notification:',e.message));
+    else await telegramRequest('sendMessage',{chat_id:applicantId,parse_mode:'HTML',disable_web_page_preview:true,text:'❌ <b>ЗАЯВКА НЕ ОДОБРЕНА</b>\n\nК сожалению, заявка продавца WORLD TG SHOP отклонена. Если хотите уточнить причину или подать заявку повторно, свяжитесь с администрацией.'+SELLER_CONTACTS_HTML}).catch(e=>console.error('Seller rejection notification:',e.message));
     await sendBotText(chatId,'Заявка #'+applicationId+(decision==='approve'?' одобрена. Ключ отправлен заявителю.':' отклонена.'));
     return;
   }
@@ -1386,20 +1386,20 @@ async function handleTelegramBotMessage(message) {
     const code='WTS-APPLY-'+crypto.randomBytes(6).toString('hex').toUpperCase();
     await pool.query('INSERT INTO seller_application_codes(code_hash,telegram_id,expires_at) VALUES($1,$2,NOW()+INTERVAL \'30 minutes\')',[hashKey(code),id]);
     const applicationUrl=String(process.env.SELLER_APPLICATION_URL||'https://world-shop-sellers.worldtgshop.workers.dev/').trim();
-    await sendBotText(chatId,'✅ Вы можете заполнить анкету продавца WORLD TG SHOP.\\n\\nСсылка уже привязана к вашему Telegram. Просто откройте форму — вводить код вручную не нужно. Срок действия ссылки: 30 минут. Ответ по заявке придёт сюда, в этот чат.',{inline_keyboard:[[{text:'📝 Заполнить анкету продавца',url:applicationUrl+'?application_token='+encodeURIComponent(code)}]]});
+    await sendBotText(chatId,'✅ Вы можете заполнить анкету продавца WORLD TG SHOP.\n\nСсылка уже привязана к вашему Telegram. Просто откройте форму — вводить код вручную не нужно. Срок действия ссылки: 30 минут. Ответ по заявке придёт сюда, в этот чат.',{inline_keyboard:[[{text:'📝 Заполнить анкету продавца',url:applicationUrl+'?application_token='+encodeURIComponent(code)}]]});
     return;
   }
   if(command==='/sellerapplications'){
     if(currentRole!=='owner'){await sendBotText(chatId,'Команда доступна только владельцу.');return;}
     const q=await pool.query("SELECT id,shop_name,telegram_username,categories,currency,min_price,max_price FROM seller_applications WHERE status='pending' ORDER BY created_at ASC LIMIT 20");
     if(!q.rowCount){await sendBotText(chatId,'Ожидающих заявок нет.');return;}
-    for(const a of q.rows)await telegramRequest('sendMessage',{chat_id:chatId,parse_mode:'HTML',disable_web_page_preview:true,text:'<b>🆕 ЗАЯВКА ПРОДАВЦА #'+a.id+'</b>\\n━━━━━━━━━━━━━━━━━━\\n<b>🏪 Магазин:</b> '+escapeTelegramHtml(a.shop_name)+'\\n<b>👤 Telegram:</b> '+escapeTelegramHtml(a.telegram_username?'@'+a.telegram_username:'не указан')+'\\n<b>🗂 Категории:</b> '+escapeTelegramHtml(a.categories)+'\\n<b>💰 Цена:</b> '+escapeTelegramHtml(a.min_price+'–'+a.max_price+' '+a.currency)+SELLER_CONTACTS_HTML,reply_markup:{inline_keyboard:[[{text:'✅ Принять',callback_data:'seller:approve:'+a.id},{text:'❌ Отклонить',callback_data:'seller:reject:'+a.id}]]}});
+    for(const a of q.rows)await telegramRequest('sendMessage',{chat_id:chatId,parse_mode:'HTML',disable_web_page_preview:true,text:'<b>🆕 ЗАЯВКА ПРОДАВЦА #'+a.id+'</b>\n━━━━━━━━━━━━━━━━━━\n<b>🏪 Магазин:</b> '+escapeTelegramHtml(a.shop_name)+'\n<b>👤 Telegram:</b> '+escapeTelegramHtml(a.telegram_username?'@'+a.telegram_username:'не указан')+'\n<b>🗂 Категории:</b> '+escapeTelegramHtml(a.categories)+'\n<b>💰 Цена:</b> '+escapeTelegramHtml(a.min_price+'–'+a.max_price+' '+a.currency)+SELLER_CONTACTS_HTML,reply_markup:{inline_keyboard:[[{text:'✅ Принять',callback_data:'seller:approve:'+a.id},{text:'❌ Отклонить',callback_data:'seller:reject:'+a.id}]]}});
     return;
   }
   if(command==='/promocreate'){
     if(!['owner','admin','support'].includes(currentRole)){await sendBotText(chatId,'Недостаточно прав для создания промокодов.');return;}
     const parts=text.split(/\s+/),type=String(parts[1]||''),value=Number(parts[2]),maxUses=Number(parts[3]||1),hours=Number(parts[4]||0);
-    if(!['topup','discount_percent','discount_fixed'].includes(type)||!Number.isFinite(value)||value<=0||value>(type==='discount_percent'?100:1000000)||!Number.isInteger(maxUses)||maxUses<1||!Number.isInteger(hours)||hours<0||hours>87600){await sendBotText(chatId,'Формат:\\n/promocreate topup 100 50 24\\n/promocreate discount_percent 15 100 72\\n/promocreate discount_fixed 50 20 12\\n\\nПараметры: тип, сумма/процент, лимит активаций, срок в часах (0 — без срока).');return;}
+    if(!['topup','discount_percent','discount_fixed'].includes(type)||!Number.isFinite(value)||value<=0||value>(type==='discount_percent'?100:1000000)||!Number.isInteger(maxUses)||maxUses<1||!Number.isInteger(hours)||hours<0||hours>87600){await sendBotText(chatId,'Формат:\n/promocreate topup 100 50 24\n/promocreate discount_percent 15 100 72\n/promocreate discount_fixed 50 20 12\n\nПараметры: тип, сумма/процент, лимит активаций, срок в часах (0 — без срока).');return;}
     const code='WTS-'+crypto.randomBytes(5).toString('hex').toUpperCase();
     const q=await pool.query('INSERT INTO promo_codes(code,promo_type,value,max_uses,expires_at,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING code',[code,type,value,maxUses,hours?new Date(Date.now()+hours*3600000):null,id]);
     await sendBotText(chatId,'✅ Промокод создан\nКод: '+q.rows[0].code+'\nТип: '+type+'\nЗначение: '+value+(type==='discount_percent'?'%':' ₽')+'\nЛимит: '+maxUses+' активаций\nСрок: '+(hours?hours+' ч.':'без ограничения')+'\n\nОтправьте код пользователям.');return;
@@ -1408,7 +1408,7 @@ async function handleTelegramBotMessage(message) {
     if(!['owner','admin','support'].includes(currentRole)){await sendBotText(chatId,'Недостаточно прав.');return;}
     const q=await pool.query('SELECT code,promo_type,value,max_uses,uses_count,expires_at,is_active FROM promo_codes ORDER BY created_at DESC LIMIT 30');
     const lines=q.rows.map(p=>'• '+p.code+' — '+p.promo_type+' '+p.value+'; '+p.uses_count+'/'+p.max_uses+'; '+(p.expires_at?'до '+new Date(p.expires_at).toLocaleString('ru-RU'):'без срока')+'; '+(p.is_active?'активен':'отключён'));
-    await sendBotText(chatId,lines.length?'🎟 ПРОМОКОДЫ\n'+lines.join('\\n'):'Промокодов пока нет.');return;
+    await sendBotText(chatId,lines.length?'🎟 ПРОМОКОДЫ\n'+lines.join('\n'):'Промокодов пока нет.');return;
   }
   if(command==='/report'||command==='/salesreport'||command==='/reportyesterday'){
     if(!['owner','admin','support'].includes(currentRole)){await sendBotText(chatId,'Недостаточно прав для просмотра отчётов.');return;}
