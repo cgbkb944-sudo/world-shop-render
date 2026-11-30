@@ -588,10 +588,10 @@ app.get('/api/transfers/history',async(req,res)=>{
   }catch(e){res.status(503).json({error:'Не удалось загрузить историю переводов.'});}
 });
 
-app.get('/api/products/manage',roles('seller','support','owner'),async(req,res)=>{
+app.get('/api/products/manage',roles('seller','support','owner','admin'),async(req,res)=>{
   try{
     const own=req.user.role==='seller';
-    const q=await pool.query(`SELECT p.id,p.title,p.price,p.status,p.created_at,COALESCE(u.display_name,u.username,'Продавец') AS seller_name
+    const q=await pool.query(`SELECT p.id,p.title,p.description,p.price,p.category,p.subcategory,p.product_type,(p.image_data IS NOT NULL) AS has_image,p.status,p.created_at,COALESCE(u.display_name,u.username,'Продавец') AS seller_name
       FROM products p JOIN users u ON u.telegram_id=p.seller_id ${own?'WHERE p.seller_id=$1':''}
       ORDER BY p.created_at DESC LIMIT 200`,own?[req.user.telegram_id]:[]);
     res.json(q.rows);
@@ -1941,15 +1941,32 @@ app.get('/api/support/user/:id',roles('owner','support','admin'),async(req,res)=
     res.json({user:u.rows[0],transactions:ledger.rows,purchases:purchases.rows,sales:sales.rows,transfers:transfers.rows});
   }catch(e){console.error('User stats:',e.message);res.status(503).json({error:'Не удалось загрузить статистику пользователя.'});}
 });
-app.get('/api/moderation/pending',roles('owner','support'),async(req,res)=>{
+app.get('/api/moderation/pending',roles('owner','admin','support'),async(req,res)=>{
   try{
-    const q=await pool.query(`SELECT m.*,u.username AS requester_name,p.title AS product_title
-      FROM moderation_requests m LEFT JOIN users u ON u.telegram_id=m.requested_by LEFT JOIN products p ON p.id=m.product_id
+    const q=await pool.query(`SELECT m.*,u.username AS requester_name,p.title AS product_title,
+      p.description AS product_description,p.price AS product_price,p.category AS product_category,
+      p.subcategory AS product_subcategory,p.product_type,(p.image_data IS NOT NULL) AS has_image,
+      p.seller_id,COALESCE(s.display_name,s.username,'Продавец') AS product_seller_name
+      FROM moderation_requests m
+      LEFT JOIN users u ON u.telegram_id=m.requested_by
+      LEFT JOIN products p ON p.id=m.product_id
+      LEFT JOIN users s ON s.telegram_id=p.seller_id
       WHERE m.status='pending' ORDER BY m.created_at ASC LIMIT 100`);
     res.json(q.rows);
   }catch(e){res.status(503).json({error:'Не удалось загрузить заявки.'});}
 });
-app.post('/api/moderation/decision',roles('owner','support'),async(req,res)=>{
+app.get('/api/moderation/products/:id/image',roles('owner','admin','support'),async(req,res)=>{
+  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.sendStatus(404);
+  try{
+    const q=await pool.query("SELECT image_data,image_mime FROM products WHERE id=$1 AND status IN ('pending','active','frozen','rejected')",[id]);
+    if(!q.rowCount||!q.rows[0].image_data)return res.sendStatus(404);
+    const mime=q.rows[0].image_mime;
+    if(!['image/jpeg','image/png','image/webp'].includes(mime))return res.sendStatus(404);
+    res.setHeader('Content-Type',mime);res.setHeader('Cache-Control','private, no-store');
+    res.send(Buffer.from(q.rows[0].image_data,'base64'));
+  }catch(e){console.error('Moderation product image:',e.message);res.sendStatus(503);}
+});
+app.post('/api/moderation/decision',roles('owner','admin','support'),async(req,res)=>{
   const id=Number(req.body?.request_id),decision=String(req.body?.decision||''),note=String(req.body?.note||'').slice(0,500);
   if(!Number.isSafeInteger(id)||id<1||!['approve','reject'].includes(decision))return res.status(400).json({error:'Проверьте заявку и решение.'});
   const db=await pool.connect();
