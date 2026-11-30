@@ -428,6 +428,8 @@ app.post('/api/subscription/check',async(req,res)=>{
     res.json({success:true,rewarded:reward,amount:reward?10:0});
   }catch(e){console.error('Subscription check:',e.message);res.status(503).json({error:'Не удалось проверить подписку. Попробуйте ещё раз.'});}
 });
+function escapeTelegramHtml(value) { return String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+const SELLER_CONTACTS_HTML = '\n\n━━━━━━━━━━━━━━━━━━\n<b>📞 КОНТАКТЫ АДМИНИСТРАЦИИ</b>\n👨‍💼 Владелец: <a href="https://t.me/Tobias_26">@Tobias_26</a>\n🛟 Поддержка: <a href="https://t.me/World_tg_shop_bot">@World_tg_shop_bot</a> — раздел «Поддержка»\n📢 Канал: <a href="https://t.me/world_tg_shop">@world_tg_shop</a>';
 app.post('/api/seller-applications', async (req,res) => {
   const b=req.body||{}, code=String(b.application_token||b.application_code||'').trim().toUpperCase();
   const clean=(v,n)=>String(v??'').trim().slice(0,n);
@@ -454,38 +456,21 @@ app.post('/api/seller-applications', async (req,res) => {
     await db.query('COMMIT');
   }catch(e){await db.query('ROLLBACK');return res.status(400).json({error:e.message||'Не удалось сохранить заявку.'});}
   finally{db.release();}
-  const summary=[
-    '🆕 ЗАЯВКА ПРОДАВЦА №'+application.id,
-    '',
-    '━━━━━━━━━━━━━━━━━━',
-    '🏪 МАГАЗИН',
-    application.shop,
-    '',
-    '👤 TELEGRAM',
-    application.username?'@'+application.username:'ID '+application.telegramId,
-    '',
-    '📢 КАНАЛ',
-    application.channel||'Не указан',
-    '',
-    '🗂 КАТЕГОРИИ',
-    application.categories,
-    '',
-    '📝 ОПИСАНИЕ ТОВАРОВ И УСЛУГ',
-    application.services.slice(0,900),
-    '',
-    '💰 ЦЕНОВОЙ ДИАПАЗОН',
-    application.min+' — '+application.max+' '+application.currency,
-    'Средняя цена: '+(application.avg?application.avg+' '+application.currency:'не указана'),
-    '',
-    '🤖 ПРЕДВАРИТЕЛЬНАЯ ПРОВЕРКА ИИ',
-    'Ожидает подключения AI-модуля',
-    '',
-    '━━━━━━━━━━━━━━━━━━',
-    'Решение принимает владелец.'
-  ].join('\\n');
+  const summary='<b>🆕 НОВАЯ ЗАЯВКА ПРОДАВЦА №'+application.id+'</b>\\n' +
+    '━━━━━━━━━━━━━━━━━━\\n' +
+    '<b>🏪 Магазин:</b> '+escapeTelegramHtml(application.shop)+'\\n' +
+    '<b>👤 Telegram:</b> '+escapeTelegramHtml(application.username?'@'+application.username:'ID '+application.telegramId)+'\\n' +
+    '<b>📢 Канал:</b> '+escapeTelegramHtml(application.channel||'Не указан')+'\\n' +
+    '<b>🗂 Категории:</b> '+escapeTelegramHtml(application.categories)+'\\n\\n' +
+    '<b>📝 Товары и услуги:</b>\\n'+escapeTelegramHtml(application.services.slice(0,900))+'\\n\\n' +
+    '<b>💰 Цены:</b> '+escapeTelegramHtml(application.min+' — '+application.max+' '+application.currency)+'\\n' +
+    '<b>Средняя цена:</b> '+escapeTelegramHtml(application.avg?application.avg+' '+application.currency:'не указана')+'\\n' +
+    '<b>🤖 Предварительная проверка:</b> ожидает подключения AI-модуля\\n' +
+    '━━━━━━━━━━━━━━━━━━\\n' +
+    '<i>Решение принимает владелец.</i>'+SELLER_CONTACTS_HTML;
   let notificationSent=false;
   try{
-    await telegramRequest('sendMessage',{chat_id:OWNER_TELEGRAM_ID,text:summary.slice(0,3800),reply_markup:{inline_keyboard:[[
+    await telegramRequest('sendMessage',{chat_id:OWNER_TELEGRAM_ID,text:summary.slice(0,3900),parse_mode:'HTML',disable_web_page_preview:true,reply_markup:{inline_keyboard:[[
       {text:'✅ Принять',callback_data:'seller:approve:'+application.id},
       {text:'❌ Отклонить',callback_data:'seller:reject:'+application.id}
     ]]}});
@@ -1261,8 +1246,8 @@ async function handleTelegramBotCallback(query) {
     finally{db.release();}
     await telegramRequest('answerCallbackQuery',{callback_query_id:query.id,text:decision==='approve'?'Продавец одобрен':'Заявка отклонена'});
     await telegramRequest('editMessageReplyMarkup',{chat_id:chatId,message_id:messageId,reply_markup:{inline_keyboard:[]} }).catch(()=>{});
-    if(decision==='approve')await telegramRequest('sendMessage',{chat_id:applicantId,text:'🎉 Ваша заявка продавца WORLD TG SHOP одобрена!\\n\\nВаш персональный ключ активации:\\n'+key+'\\n\\nОткройте Mini App и активируйте ключ в профиле.'}).catch(e=>console.error('Seller approval notification:',e.message));
-    else await telegramRequest('sendMessage',{chat_id:applicantId,text:'К сожалению, ваша заявка продавца WORLD TG SHOP отклонена. Вы можете связаться с поддержкой для уточнения деталей.'}).catch(e=>console.error('Seller rejection notification:',e.message));
+    if(decision==='approve')await telegramRequest('sendMessage',{chat_id:applicantId,parse_mode:'HTML',disable_web_page_preview:true,text:'🎉 <b>ВАША ЗАЯВКА ОДОБРЕНА!</b>\\n\\nДобро пожаловать в команду продавцов <b>WORLD TG SHOP</b>!\\n\\n🔑 <b>Ваш персональный ключ активации:</b>\\n<code>'+escapeTelegramHtml(key)+'</code>\\n\\n📲 <b>Что делать дальше?</b>\\n1. Откройте Mini App WORLD TG SHOP.\\n2. Перейдите в профиль.\\n3. Найдите активацию ключа продавца и вставьте ключ выше.\\n4. После активации вам станут доступны инструменты продавца.'+SELLER_CONTACTS_HTML}).catch(e=>console.error('Seller approval notification:',e.message));
+    else await telegramRequest('sendMessage',{chat_id:applicantId,parse_mode:'HTML',disable_web_page_preview:true,text:'❌ <b>ЗАЯВКА НЕ ОДОБРЕНА</b>\\n\\nК сожалению, заявка продавца WORLD TG SHOP отклонена. Если хотите уточнить причину или подать заявку повторно, свяжитесь с администрацией.'+SELLER_CONTACTS_HTML}).catch(e=>console.error('Seller rejection notification:',e.message));
     await sendBotText(chatId,'Заявка #'+applicationId+(decision==='approve'?' одобрена. Ключ отправлен заявителю.':' отклонена.'));
     return;
   }
@@ -1386,7 +1371,7 @@ async function handleTelegramBotMessage(message) {
     if(currentRole!=='owner'){await sendBotText(chatId,'Команда доступна только владельцу.');return;}
     const q=await pool.query("SELECT id,shop_name,telegram_username,categories,currency,min_price,max_price FROM seller_applications WHERE status='pending' ORDER BY created_at ASC LIMIT 20");
     if(!q.rowCount){await sendBotText(chatId,'Ожидающих заявок нет.');return;}
-    for(const a of q.rows)await telegramRequest('sendMessage',{chat_id:chatId,text:'Заявка #'+a.id+'\\nМагазин: '+a.shop_name+'\\nTelegram: '+(a.telegram_username?'@'+a.telegram_username:'не указан')+'\\nКатегории: '+a.categories+'\\nЦена: '+a.min_price+'–'+a.max_price+' '+a.currency,reply_markup:{inline_keyboard:[[{text:'✅ Принять',callback_data:'seller:approve:'+a.id},{text:'❌ Отклонить',callback_data:'seller:reject:'+a.id}]]}});
+    for(const a of q.rows)await telegramRequest('sendMessage',{chat_id:chatId,parse_mode:'HTML',disable_web_page_preview:true,text:'<b>🆕 ЗАЯВКА ПРОДАВЦА #'+a.id+'</b>\\n━━━━━━━━━━━━━━━━━━\\n<b>🏪 Магазин:</b> '+escapeTelegramHtml(a.shop_name)+'\\n<b>👤 Telegram:</b> '+escapeTelegramHtml(a.telegram_username?'@'+a.telegram_username:'не указан')+'\\n<b>🗂 Категории:</b> '+escapeTelegramHtml(a.categories)+'\\n<b>💰 Цена:</b> '+escapeTelegramHtml(a.min_price+'–'+a.max_price+' '+a.currency)+SELLER_CONTACTS_HTML,reply_markup:{inline_keyboard:[[{text:'✅ Принять',callback_data:'seller:approve:'+a.id},{text:'❌ Отклонить',callback_data:'seller:reject:'+a.id}]]}});
     return;
   }
   if(command==='/promocreate'){
