@@ -1506,9 +1506,12 @@ async function registerTelegramWebhook() {
     try { await telegramRequest(method,params); }
     catch (error) { console.warn('Telegram optional setup skipped ('+label+'):',error.message); }
   };
-  await optionalTelegramSetup('bot name','setMyName',{name:'WORLD TG SHOP',language_code:'ru'});
-  await optionalTelegramSetup('bot description','setMyDescription',{description:'WORLD TG SHOP — магазин цифровых товаров. Покупки, баланс, заказы и поддержка в одном Telegram-приложении.',language_code:'ru'});
-  await optionalTelegramSetup('short description','setMyShortDescription',{short_description:'🛍 Магазин цифровых товаров • Покупки • Баланс • Заказы',language_code:'ru'});
+  // Avoid repeatedly changing Telegram profile metadata on every deploy; Telegram rate-limits these methods.
+  if (process.env.SYNC_TELEGRAM_PROFILE_SETTINGS === 'true') {
+    await optionalTelegramSetup('bot name','setMyName',{name:'WORLD TG SHOP',language_code:'ru'});
+    await optionalTelegramSetup('bot description','setMyDescription',{description:'WORLD TG SHOP — магазин цифровых товаров. Покупки, баланс, заказы и поддержка в одном Telegram-приложении.',language_code:'ru'});
+    await optionalTelegramSetup('short description','setMyShortDescription',{short_description:'🛍 Магазин цифровых товаров • Покупки • Баланс • Заказы',language_code:'ru'});
+  }
   await optionalTelegramSetup('commands','setMyCommands',{commands:[
     {command:'start',description:'Главное меню WORLD TG SHOP'},
     {command:'shop',description:'Открыть магазин'},
