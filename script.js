@@ -911,9 +911,19 @@ async function loadModeration(){
    const label=m.kind==='product_delete'?'Запрос удаления товара':m.kind==='product'?'Публикация товара':'Блокировка пользователя';
    const waiting=(m.kind==='ban'||m.kind==='product_delete')&&currentRole!=='owner';
    const subject=m.product_title?escapeHtml(m.product_title):'Telegram ID '+escapeHtml(m.target_user_id||'');
-   const preview=m.product_id?`<div style="display:flex;gap:12px;align-items:flex-start;margin-top:12px;padding:12px;border:1px solid rgba(120,180,210,.2);border-radius:14px;background:rgba(8,20,34,.55);">${m.has_image?`<img src="/api/moderation/products/${Number(m.product_id)}/image" alt="Фото объявления" loading="lazy" style="width:92px;height:92px;flex:0 0 92px;object-fit:cover;border-radius:12px;background:#102234;">`:''}<div style="min-width:0;flex:1;"><b>${escapeHtml(m.product_title||'Товар')}</b><small style="display:block;margin-top:4px;">${escapeHtml([m.product_category,m.product_subcategory].filter(Boolean).join(' / ')||'Категория не указана')} · ${escapeHtml(m.product_seller_name||'Продавец')}</small><strong style="display:block;margin-top:5px;">${rub(m.product_price||0)}</strong><p style="margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtml(String(m.product_description||'Описание не добавлено.').slice(0,500))}</p></div></div>`:''; 
+   const preview=m.product_id?`<div style="display:flex;gap:12px;align-items:flex-start;margin-top:12px;padding:12px;border:1px solid rgba(120,180,210,.2);border-radius:14px;background:rgba(8,20,34,.55);">${m.has_image?`<img data-moderation-image="${Number(m.product_id)}" alt="Фото объявления" loading="lazy" style="width:92px;height:92px;flex:0 0 92px;object-fit:cover;border-radius:12px;background:#102234;">`:''}<div style="min-width:0;flex:1;"><b>${escapeHtml(m.product_title||'Товар')}</b><small style="display:block;margin-top:4px;">${escapeHtml([m.product_category,m.product_subcategory].filter(Boolean).join(' / ')||'Категория не указана')} · ${escapeHtml(m.product_seller_name||'Продавец')}</small><strong style="display:block;margin-top:5px;">${rub(m.product_price||0)}</strong><p style="margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtml(String(m.product_description||'Описание не добавлено.').slice(0,500))}</p></div></div>`:''; 
    return `<div class="data-row" style="align-items:flex-start;"><div style="min-width:0;flex:1;"><b>Заявка #${m.id} · ${label}</b><small style="display:block;margin-top:4px;">${subject} · ${escapeHtml(m.reason||'')}${m.kind==='ban'?' · Срок: '+(m.duration_hours?m.duration_hours+' ч.':'навсегда'):''}</small>${preview}</div><div class="action-row">${waiting?'Ожидает решения владельца':`<button onclick="decideModeration(${m.id}, 'approve')">Одобрить</button><button class="danger-button" onclick="decideModeration(${m.id}, 'reject')">Отклонить</button>`}</div></div>`;
   }).join(''):'<p>Ожидающих заявок нет.</p>';
+  box.querySelectorAll('img[data-object-url]').forEach(img=>URL.revokeObjectURL(img.dataset.objectUrl));
+  const imageJobs=[...box.querySelectorAll('img[data-moderation-image]')].map(async img=>{
+   try{
+    const response=await apiFetch('/api/moderation/products/'+encodeURIComponent(img.dataset.moderationImage)+'/image');
+    if(!response.ok)return;
+    const objectUrl=URL.createObjectURL(await response.blob());
+    img.src=objectUrl;img.dataset.objectUrl=objectUrl;
+   }catch{}
+  });
+  await Promise.all(imageJobs);
  }catch(e){box.textContent=e.message;}
 }
 async function decideModeration(request_id,decision){
