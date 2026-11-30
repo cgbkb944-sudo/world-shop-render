@@ -1333,6 +1333,30 @@ async function handleTelegramBotMessage(message) {
     }
     return;
   }
+  const startPayload=command==='/start'?(text.split(/\\s+/)[1]||''):'';
+  if(/^link_[a-f0-9]{48}$/i.test(startPayload)){
+    const rawToken=startPayload.slice(5),tokenHash=crypto.createHash('sha256').update(rawToken).digest('hex'),db=await pool.connect();
+    try{
+      await db.query('BEGIN');
+      const pending=await db.query('SELECT token_hash,google_sub,pending_user_id FROM web_account_link_tokens WHERE token_hash=$1 AND expires_at>NOW() FOR UPDATE',[tokenHash]);
+      if(!pending.rowCount)throw new Error('Ссылка привязки недействительна или истекла. Вернитесь на сайт и создайте новую.');
+      const link=pending.rows[0],pendingId=String(link.pending_user_id);
+      if(!pendingId.startsWith('-'))throw new Error('Этот профиль уже подключён к Telegram.');
+      const identity=await db.query('SELECT google_sub,telegram_id FROM web_google_identities WHERE google_sub=$1 FOR UPDATE',[link.google_sub]);
+      if(!identity.rowCount||String(identity.rows[0].telegram_id)!==pendingId)throw new Error('Google-профиль уже изменился. Создайте новую ссылку на сайте.');
+      const already=await db.query('SELECT google_sub FROM web_google_identities WHERE telegram_id=$1 AND google_sub<>$2',[id,link.google_sub]);
+      if(already.rowCount)throw new Error('К этому Telegram уже привязан другой Google-аккаунт.');
+      await db.query("INSERT INTO users(telegram_id,username,role) VALUES($1,$2,CASE WHEN $1=$3 THEN 'owner' ELSE 'user' END) ON CONFLICT(telegram_id) DO UPDATE SET username=COALESCE(NULLIF(EXCLUDED.username,''),users.username),updated_at=NOW()",[id,String(from.username||'').slice(0,64),OWNER_TELEGRAM_ID]);
+      await db.query('UPDATE web_google_identities SET telegram_id=$1,updated_at=NOW() WHERE google_sub=$2 AND telegram_id=$3',[id,link.google_sub,pendingId]);
+      await db.query('UPDATE web_sessions SET telegram_id=$1 WHERE telegram_id=$2',[id,pendingId]);
+      await db.query('DELETE FROM web_account_link_tokens WHERE pending_user_id=$1',[pendingId]);
+      await db.query('DELETE FROM users WHERE telegram_id=$1',[pendingId]);
+      await db.query('COMMIT');
+      await sendBotText(chatId,'✅ Google-аккаунт успешно подключён к вашему Telegram. Теперь вход через Google и Telegram открывает один профиль WORLD TG SHOP с общим балансом и заказами.',{inline_keyboard:[[{text:'Открыть профиль магазина',url:'https://world-tg-site.worldtgshop.workers.dev/profile'}]]});
+    }catch(e){await db.query('ROLLBACK');await sendBotText(chatId,'❌ '+e.message);}
+    finally{db.release();}
+    return;
+  }
   const known=await pool.query('SELECT role,bot_started_at FROM users WHERE telegram_id=$1',[id]);
   isOwner=isOwner||known.rows[0]?.role==='owner';
   const currentRole=isOwner?'owner':(known.rows[0]?.role||'user');
