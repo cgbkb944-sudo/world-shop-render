@@ -916,7 +916,7 @@ app.post('/api/buy',async(req,res)=>{
         }else await telegramRequest('sendMessage',{chat_id:staffId,text:staffMessage.slice(0,3500),reply_markup:staffMarkup});
       }catch(error){console.error('Staff order notification ('+staffId+'):',error.message);try{await telegramRequest('sendMessage',{chat_id:staffId,text:staffMessage.slice(0,3500),reply_markup:staffMarkup});}catch(fallback){console.error('Staff order text fallback ('+staffId+'):',fallback.message);}}
     });
-    await Promise.all([
+    Promise.all([
       telegramRequest('sendMessage',{chat_id:String(req.user.telegram_id),text:buyerMessage.slice(0,3500)}).catch(e=>console.error('Buyer order notification:',e.message)),
       telegramRequest('sendMessage',{chat_id:String(product.seller_id),text:sellerMessage.slice(0,3500)}).catch(e=>console.error('Seller order notification:',e.message)),
       ...notifyStaff,
