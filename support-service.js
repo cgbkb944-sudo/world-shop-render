@@ -122,7 +122,7 @@ function requestedSensitiveAction(body) {
 }
 async function notifyStaff(pool,telegramRequest,ownerId,message,replyMarkup) {
   const recipients=new Set([String(ownerId)]);
-  try { const q=await pool.query("SELECT telegram_id FROM users WHERE role IN ('owner','admin')"); for(const row of q.rows)recipients.add(String(row.telegram_id)); } catch {}
+  try { const q=await pool.query("SELECT telegram_id FROM users WHERE role IN ('owner','admin','support')"); for(const row of q.rows)recipients.add(String(row.telegram_id)); } catch {}
   await Promise.all([...recipients].filter(Boolean).map(id=>telegramSend(telegramRequest,id,message,replyMarkup).catch(()=>{})));
 }
 async function getTicketContext(pool,ticketId) {
