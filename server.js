@@ -35,13 +35,13 @@ async function migrateDatabase() {
   `);
   const applied = await pool.query('SELECT 1 FROM schema_migrations WHERE version=$1', ['world-shop-v2']);
   if (!applied.rowCount) {
-  const existingBusinessTables = await pool.query(\
-    "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name = ANY($1::text[])\",\
-    [['users','products','orders','payments','activation_keys']]\
-  );\
-  if (existingBusinessTables.rowCount) {\
-    throw new Error('Refusing destructive schema reset: existing shop tables found but migration marker world-shop-v2 is missing. Restore the migration marker or run a reviewed additive migration.');\
-  }\
+  const existingBusinessTables = await pool.query(
+    "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name = ANY($1::text[])",
+    [['users','products','orders','payments','activation_keys']]
+  );
+  if (existingBusinessTables.rowCount) {
+    throw new Error('Refusing destructive schema reset: existing shop tables found but migration marker world-shop-v2 is missing. Restore the migration marker or run a reviewed additive migration.');
+  }
   const schemaPath = path.join(__dirname, 'database', 'schema.sql');
   const schema = fs.readFileSync(schemaPath, 'utf8')
     .replace(/^\s*BEGIN\s*;?/i, '')
