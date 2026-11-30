@@ -11,7 +11,7 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const DATABASE_URL = process.env.DATABASE_URL; const BOT_TOKEN = String(process.env.BOT_TOKEN || '').trim();
 const OWNER_TELEGRAM_ID = String(process.env.OWNER_TELEGRAM_ID || '').trim();
-const WITHDRAWAL_GROUP_ID = '-1004497861005';
+const WITHDRAWAL_GROUP_ID = String(process.env.WITHDRAWAL_GROUP_ID || '').trim();
 const SALES_NOTIFICATION_GROUP_ID = process.env.SALES_NOTIFICATION_GROUP_ID || WITHDRAWAL_GROUP_ID;
 const SALES_REPORT_TIMEZONE = process.env.SALES_REPORT_TIMEZONE || 'Europe/Minsk';
 const SALES_REPORT_HOUR = Number.isInteger(Number(process.env.SALES_REPORT_HOUR)) && Number(process.env.SALES_REPORT_HOUR)>=0 && Number(process.env.SALES_REPORT_HOUR)<=23 ? Number(process.env.SALES_REPORT_HOUR) : 20;
