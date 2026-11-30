@@ -248,7 +248,7 @@ async function handleBotMessage(message, { pool, telegramRequest, ownerId }) {
       await pool.query("UPDATE support_tickets SET status='human',updated_at=NOW() WHERE id=$1",[ticketId]);
       await addMessage(pool,ticketId,null,'assistant',humanAnswer);
       await telegramSend(telegramRequest,chatId,humanAnswer);
-      await notifyStaff(pool,telegramRequest,ownerId,'🆘 AI запросил подключение сотрудника. Обращение №'+ticketId+' · Пользователь '+userId+'\\n'+text.slice(0,1200));
+      await notifyStaff(pool,telegramRequest,ownerId,'🆘 AI запросил подключение сотрудника. Обращение №'+ticketId+' · Пользователь '+userId+'\n'+text.slice(0,1200));
       return true;
     }
     await addMessage(pool, ticketId, null, 'assistant', answer);
