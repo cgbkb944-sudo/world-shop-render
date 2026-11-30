@@ -1378,7 +1378,7 @@ async function handleTelegramBotMessage(message) {
     if(!known.rows[0]?.bot_started_at){await sendBotText(chatId,'Сначала нажмите /start, чтобы бот мог отправлять вам ответы по заявке.');return;}
     const code='WTS-APPLY-'+crypto.randomBytes(6).toString('hex').toUpperCase();
     await pool.query('INSERT INTO seller_application_codes(code_hash,telegram_id,expires_at) VALUES($1,$2,NOW()+INTERVAL \'30 minutes\')',[hashKey(code),id]);
-    const applicationUrl=String(process.env.SELLER_APPLICATION_URL||'https://world-shop-sellers.cgbkb944.workers.dev/').trim();
+    const applicationUrl=String(process.env.SELLER_APPLICATION_URL||'https://world-shop-sellers.worldtgshop.workers.dev/').trim();
     await sendBotText(chatId,'✅ Вы можете заполнить анкету продавца WORLD TG SHOP.\\n\\nСсылка уже привязана к вашему Telegram. Просто откройте форму — вводить код вручную не нужно. Срок действия ссылки: 30 минут. Ответ по заявке придёт сюда, в этот чат.',{inline_keyboard:[[{text:'📝 Заполнить анкету продавца',url:applicationUrl+'?application_token='+encodeURIComponent(code)}]]});
     return;
   }
