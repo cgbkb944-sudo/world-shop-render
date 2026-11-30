@@ -1,11 +1,15 @@
 {
-  "name": "world-shop",
-  "version": "1.0.0",
-  "description": "World TG Shop Backend",
+  "name": "world-tg-shop",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Telegram digital storefront backend and bot",
   "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "start": "node migrate.js && node server.js",
-    "check": "node --check server.js && node --check script.js && node --check migrate.js"
+    "start": "node server.js",
+    "check": "node --check server.js && node --check support-service.js"
   },
   "dependencies": {
     "express": "^4.19.2",
