@@ -2089,7 +2089,8 @@ async function configureRollyPayWebhook() {
     console.warn('RollyPay callback URL not configured: terminal ID, API key or APP_ORIGIN is missing');
     return;
   }
-  const callbackUrl=new URL('/webhooks/rollypay',appOrigin).toString();
+  const callbackUrl=String(process.env.ROLLYPAY_WEBHOOK_URL||new URL('/webhooks/rollypay',String(process.env.TELEGRAM_WEBHOOK_ORIGIN||'https://world-shop-render.onrender.com').replace(/\/$/,''))).trim();
+  if(!/^https:\/\//i.test(callbackUrl)) throw new Error('ROLLYPAY_WEBHOOK_URL must be an HTTPS URL');
   await rollyRequest('PUT','/terminals/'+encodeURIComponent(terminalId),{callback_url:callbackUrl});
   console.log('RollyPay callback URL configured');
 }
