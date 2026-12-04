@@ -247,6 +247,12 @@ app.post('/api/products/add',webAuth,async(req,res)=>{
 });
 
 app.get('/api/activity',webAuth,async(req,res)=>{try{const [history,orders]=await Promise.all([pool.query('SELECT amount,type,description,created_at FROM transactions WHERE telegram_id=$1 ORDER BY created_at DESC LIMIT 50',[req.user.telegram_id]),pool.query('SELECT o.id,o.amount,o.status,o.created_at,p.title FROM orders o JOIN products p ON p.id=o.product_id WHERE o.buyer_id=$1 OR o.seller_id=$1 ORDER BY o.created_at DESC LIMIT 50',[req.user.telegram_id])]);res.json({history:history.rows,orders:orders.rows})}catch(e){res.status(503).json({error:'Не удалось загрузить историю.'})}});
+app.use((req,res,next)=>{
+ if(req.path.startsWith('/api/'))return res.status(404).json({error:'API endpoint not found.'});
+ if(req.path.startsWith('/webhooks/'))return res.sendStatus(404);
+ if(req.method==='GET'||req.method==='HEAD')return res.redirect(302,'https://world-tg-site.worldtgshop.workers.dev'+req.originalUrl);
+ next();
+});
 app.use(express.static(path.join(__dirname,'website')));
 app.get('*',(req,res)=>res.sendFile(path.join(__dirname,'website','index.html')));
 ensureSchema().then(async()=>{await supportService.initSupport(pool);await logDatabaseIdentity();console.log('[Auth readiness]',{turnstileSecretConfigured:Boolean(process.env.TURNSTILE_SECRET),googleClientIdConfigured:Boolean(String(process.env.GOOGLE_CLIENT_ID||'292259653535-pvt6ujnlaitau9v3gehmqahucretovg6.apps.googleusercontent.com').trim()),telegramBotConfigured:Boolean(BOT_TOKEN)});app.listen(PORT,'0.0.0.0',()=>{console.log('WORLD TG SHOP website listening on '+PORT);logTelegramBotIdentity()})}).catch(e=>{console.error('Website startup:',e);process.exit(1)});
