@@ -17,13 +17,10 @@ Add these under **Workers & Pages → world-tg-bot → Settings → Variables an
 Do not put secrets in Git or send them in chat.
 
 ## Register Telegram webhook
-After both secrets are saved, send a POST request to:
-`https://world-tg-bot.worldtgshop.workers.dev/setup-webhook`
+After both secrets are saved, open:
+`https://world-tg-bot.worldtgshop.workers.dev/health`
 
-Include header:
-`x-setup-secret: <the exact TELEGRAM_WEBHOOK_SECRET value>`
-
-The Worker calls Telegram `setWebhook` and registers the bot command list. Telegram then posts updates to `/webhooks/telegram`.
+The health request automatically checks and registers the Telegram webhook and command list. Telegram then posts updates to `/webhooks/telegram`. The `/setup-webhook` POST endpoint is also available for a manual setup request with the `x-setup-secret` header.
 
 ## Current migrated bot functions
 - /start and main menu
