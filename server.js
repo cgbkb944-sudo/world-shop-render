@@ -25,6 +25,14 @@ const pool = new Pool({
   max: 10, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000
 });
 pool.on('error', e => console.error('PostgreSQL pool error:', e.message));
+async function logDatabaseIdentity(){
+  const identity=await pool.query("SELECT current_database() AS database,current_schema() AS schema,COALESCE(inet_server_addr()::text,'local') AS server_addr,pg_postmaster_start_time()::text AS started");
+  const x=identity.rows[0];
+  const fingerprint=crypto.createHash('sha256').update([x.database,x.schema,x.server_addr,x.started].join('|')).digest('hex').slice(0,12);
+  const counts=await pool.query("SELECT (SELECT COUNT(*) FROM users)::bigint AS users,(SELECT COUNT(*) FROM products)::bigint AS products,(SELECT COUNT(*) FROM orders)::bigint AS orders");
+  const row=counts.rows[0];
+  console.log('[Database identity]',{fingerprint,users:Number(row.users),products:Number(row.products),orders:Number(row.orders)});
+}
 
 async function migrateDatabase() {
   await pool.query(`
@@ -2162,6 +2170,7 @@ async function start() {
   try {
     await migrateDatabase();
     await supportService.initSupport(pool);
+    await logDatabaseIdentity();
     server = app.listen(PORT,'0.0.0.0',()=>{
       console.log('WORLD TG SHOP listening on '+PORT);
       console.log('RollyPay configuration:',{apiKeyConfigured:Boolean(process.env.ROLLYPAY_API_KEY),webhookSecretConfigured:Boolean(process.env.ROLLYPAY_WEBHOOK_SECRET),terminalIdConfigured:Boolean(process.env.ROLLYPAY_TERMINAL_ID),appOriginConfigured:Boolean(appOrigin)});
