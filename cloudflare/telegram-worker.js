@@ -66,7 +66,13 @@ function gateMarkup() {
   ] };
 }
 async function requireMembership(env, id, chatId) {
-  if (String(id) === OWNER_ID || env.SUBSCRIPTION_GATE === "false") return true;
+  if (String(id) === OWNER_ID) return true;
+  const account = await env.DB.prepare("SELECT is_banned,banned_until,banned_reason FROM users WHERE telegram_id=?").bind(id).first();
+  if (account?.is_banned && (!account.banned_until || new Date(account.banned_until).getTime() > Date.now())) {
+    await send(env, chatId, "⛔ Доступ к магазину ограничен администрацией." + (account.banned_reason ? "\\nПричина: " + String(account.banned_reason).slice(0, 300) : ""));
+    return false;
+  }
+  if (env.SUBSCRIPTION_GATE === "false") return true;
   if (!(await isMember(env, id))) {
     await send(env, chatId, "🔒 Чтобы пользоваться WORLD TG SHOP, сначала подпишитесь на наш Telegram-канал. После проверки откроется полный доступ, а на баланс один раз начислится бонус 10 ₽.", gateMarkup());
     return false;
