@@ -22,6 +22,8 @@ After both secrets are saved, open:
 
 The health request automatically checks and registers the Telegram webhook and command list. Telegram then posts updates to `/webhooks/telegram`. The `/setup-webhook` POST endpoint is also available for a manual setup request with the `x-setup-secret` header.
 
+The bot must be an administrator of `@world_tg_shop` so Telegram allows it to reliably check channel membership.
+
 ## Current migrated bot functions
 - /start and main menu
 - channel subscription gate and one-time +10 RUB reward
