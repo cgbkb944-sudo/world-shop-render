@@ -169,8 +169,8 @@ app.post('/api/buy',webAuth,async(req,res)=>{
     const sendTelegramPhoto=(chatId,photo,caption,replyMarkup)=>fetch('https://api.telegram.org/bot'+BOT_TOKEN+'/sendPhoto',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:String(chatId),photo,caption:String(caption).slice(0,950),...(replyMarkup?{reply_markup:replyMarkup}:{})}),signal:AbortSignal.timeout(10000)}).then(r=>r.json()).then(d=>{if(!d.ok)throw new Error(d.description||'Telegram photo notification failed')});
     const staffQuery=await pool.query("SELECT telegram_id FROM users WHERE role IN ('owner','admin','support')").catch(()=>({rows:[]}));
     const staffIds=new Set([OWNER_ID,...staffQuery.rows.map(x=>String(x.telegram_id))]);
-    const staffMarkup={inline_keyboard:[[{text:'Открыть каталог',url:'https://worldshop.com/#catalog'},{text:'Открыть профиль',url:'https://worldshop.com/profile#ordersPanel'}]]};
-    const imageUrl='https://worldshop.com/api/products/'+id+'/image';
+    const staffMarkup={inline_keyboard:[[{text:'Открыть каталог',url:'https://world-tg-site.worldtgshop.workers.dev/#catalog'},{text:'Открыть профиль',url:'https://world-tg-site.worldtgshop.workers.dev/profile#ordersPanel'}]]};
+    const imageUrl='https://world-tg-site.worldtgshop.workers.dev/api/products/'+id+'/image';
     const notifyStaff=[...staffIds].filter(Boolean).map(async staffId=>{
       try{
         if(product.has_image){
