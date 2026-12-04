@@ -1170,7 +1170,22 @@ async function grantChannelSubscriptionReward(telegramId){
   }catch(e){await db.query('ROLLBACK');throw e;}
   finally{db.release();}
 }
+function applyTelegramButtonStyles(params) {
+  if (!params || !params.reply_markup) return params;
+  const markup = params.reply_markup;
+  const styleButton = button => {
+    if (!button || typeof button !== 'object' || button.style) return button;
+    const label = String(button.text || '').toLowerCase();
+    const unavailable = /скоро|нет в наличии|отсутствует|недоступен|закончился|заморожен|не продаётся/.test(label);
+    const positive = /купить|оплатить|пополнить|принять|подтвердить|открыть|перейти|запустить/.test(label);
+    return { ...button, style: unavailable ? 'danger' : positive ? 'success' : 'primary' };
+  };
+  if (Array.isArray(markup.inline_keyboard)) return { ...params, reply_markup: { ...markup, inline_keyboard: markup.inline_keyboard.map(row => row.map(styleButton)) } };
+  if (Array.isArray(markup.keyboard)) return { ...params, reply_markup: { ...markup, keyboard: markup.keyboard.map(row => row.map(styleButton)) } };
+  return params;
+}
 async function telegramRequest(method, params={}) {
+  params = applyTelegramButtonStyles(params);
   const r = await fetch('https://api.telegram.org/bot' + BOT_TOKEN + '/' + method, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params), signal: AbortSignal.timeout(12000)
@@ -1237,13 +1252,19 @@ async function botScreen(action,id) {
     ]}};
   }
   if(action==='catalog'){
-    const q=await pool.query("SELECT id,title,price FROM products WHERE status='active' ORDER BY created_at DESC LIMIT 8");
-    const rows=q.rows.map(p=>[{text:'🛍 '+String(p.title).slice(0,35)+' — '+Number(p.price).toFixed(2)+' ₽',callback_data:'bot:product:'+p.id}]);
-    if(!rows.length)rows.push([{text:'Пока нет доступных товаров',callback_data:'bot:home'}]);
-    if(appOrigin)rows.push([{text:'🚀 Полный каталог и покупка',web_app:{url:appOrigin}}]);
-    rows.push([{text:'⬅️ Главное меню',callback_data:'bot:home'}]);
-    return {text:'🛍 КАТАЛОГ WORLD TG SHOP\n\nВыберите товар для просмотра:',markup:{inline_keyboard:rows}};
+    const q=await pool.query("SELECT id,title,price,status FROM products WHERE status IN ('active','pending','paused','frozen','sold') ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END,created_at DESC LIMIT 12");
+    const rows=q.rows.map(p=>p.status==='active'
+      ? [{text:'🟢 '+String(p.title).slice(0,32)+' — '+Number(p.price).toFixed(2)+' ₽',callback_data:'bot:product:'+p.id,style:'success'}]
+      : [{text:'🔴 '+String(p.title).slice(0,28)+' — '+(p.status==='sold'?'Продан':'Нет в наличии'),callback_data:'bot:unavailable',style:'danger'}]);
+    const names=q.rows.map(p=>String(p.title||'').toLowerCase());
+    if(!names.some(n=>n.includes('vpn')))rows.push([{text:'🔴 VPN — СКОРО',callback_data:'bot:unavailable',style:'danger'}]);
+    if(!names.some(n=>n.includes('esim')||n.includes('e-sim')||n.includes('e sim')))rows.push([{text:'🔴 eSIM — СКОРО',callback_data:'bot:unavailable',style:'danger'}]);
+    if(!rows.length)rows.push([{text:'🔴 Пока нет доступных товаров',callback_data:'bot:unavailable',style:'danger'}]);
+    if(appOrigin)rows.push([{text:'🚀 Полный каталог и покупка',web_app:{url:appOrigin},style:'primary'}]);
+    rows.push([{text:'⬅️ Главное меню',callback_data:'bot:home',style:'primary'}]);
+    return {text:'🛍 КАТАЛОГ WORLD TG SHOP\\n\\n🟢 В наличии — можно открыть и купить.\\n🔴 Нет в наличии / скоро — покупка пока закрыта.\\n\\nВыберите товар:',markup:{inline_keyboard:rows}};
   }
+  if(action==='unavailable')return {text:'🔴 ЭТОТ ТОВАР ПОКА НЕДОСТУПЕН\\n\\nОн ещё не поступил в продажу или временно отсутствует. Мы добавим возможность покупки, когда товар появится.',markup:{inline_keyboard:[[{text:'⬅️ Вернуться в каталог',callback_data:'bot:catalog',style:'primary'}]]}};
   if(action.startsWith('product:')){
     const productId=Number(action.slice(8));
     const q=await pool.query("SELECT p.id,p.title,p.description,p.price,COALESCE(u.display_name,u.username,'Продавец') seller_name FROM products p JOIN users u ON u.telegram_id=p.seller_id WHERE p.id=$1 AND p.status='active'",[productId]);
@@ -1540,10 +1561,22 @@ async function handleTelegramBotMessage(message) {
     await sendBotText(chatId,'🔒 Чтобы пользоваться WORLD TG SHOP, сначала подпишитесь на наш Telegram-канал. После проверки откроется полный доступ, а на баланс один раз начислится бонус 10 ₽.',subscriptionGateMarkup());return;
   }
   if(!isOwner&&subscriptionGateEnabled())await grantChannelSubscriptionReward(id);
+  if(isOwner&&command==='/setwelcome'){
+    const value=text.replace(/^\\/setwelcome(?:@\\w+)?\\s*/i,'').trim();
+    if(!value||value.length>900){await sendBotText(chatId,'Формат: /setwelcome Ваш текст приветствия\\nМаксимум 900 символов. Используйте {name} для имени пользователя.');return;}
+    await setBotSetting('welcome_text',value);
+    await sendBotText(chatId,'✅ Новое приветствие сохранено. Проверьте его командой /start.');
+    return;
+  }
+  if(isOwner&&command==='/resetwelcome'){
+    await pool.query("DELETE FROM bot_settings WHERE setting_key='welcome_text'");
+    await sendBotText(chatId,'✅ Установлено стандартное приветствие.');
+    return;
+  }
   if(command==='/start'||command==='/shop'){
     const first=String(from.first_name||'').slice(0,60);
-    const greeting='✨ WORLD TG SHOP\n\n'+(first?'Привет, '+first+'! ':'Добро пожаловать! ')+
-      'Здесь можно покупать товары, пополнять баланс, следить за заказами и управлять магазином.\n\nВыберите нужный раздел:';
+    const template=await getBotSetting('welcome_text').catch(()=>null);
+    const greeting=template?template.replace(/\\{name\\}/g,first||'друг'):('✨ WORLD TG SHOP\\n\\n'+(first?'Привет, '+first+'! ':'Добро пожаловать! ')+'Твой цифровой магазин прямо в Telegram.\\n\\n🛍 Выбирай товары, следи за заказами и управляй балансом в одном месте.\\n⚡ Новинки и специальные предложения появляются в каталоге.\\n\\nВыбери нужный раздел ниже:');
     const sticker=await getBotSetting('welcome_sticker_file_id').catch(()=>null);
     if(sticker)try{await telegramRequest('sendSticker',{chat_id:chatId,sticker});}catch(e){console.warn('Welcome sticker send failed:',e.message);}
     await sendBotText(chatId,greeting,await botHomeMarkup());return;
