@@ -1562,7 +1562,7 @@ async function handleTelegramBotMessage(message) {
   }
   if(!isOwner&&subscriptionGateEnabled())await grantChannelSubscriptionReward(id);
   if(isOwner&&command==='/setwelcome'){
-    const value=text.replace(/^\\/setwelcome(?:@\\w+)?\\s*/i,'').trim();
+    const value=text.replace(/^\/setwelcome(?:@\w+)?\s*/i,'').trim();
     if(!value||value.length>900){await sendBotText(chatId,'Формат: /setwelcome Ваш текст приветствия\\nМаксимум 900 символов. Используйте {name} для имени пользователя.');return;}
     await setBotSetting('welcome_text',value);
     await sendBotText(chatId,'✅ Новое приветствие сохранено. Проверьте его командой /start.');
