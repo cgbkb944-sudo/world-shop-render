@@ -252,7 +252,33 @@ export default {
         const r = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) AS users,(SELECT COUNT(*) FROM products) AS products,(SELECT COUNT(*) FROM orders) AS orders").first();
         counts = r || {}; db = true;
       } catch {}
-      return json({ ok: true, service: "WORLD TG SHOP Telegram Worker", database: db, counts, bot_token_configured: Boolean(env.BOT_TOKEN), webhook_secret_configured: Boolean(env.TELEGRAM_WEBHOOK_SECRET) });
+      let webhookConfigured = false;
+      if (env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET) {
+        try {
+          const expectedUrl = url.origin + "/webhooks/telegram";
+          const current = await tg(env, "getWebhookInfo");
+          if (current.url !== expectedUrl) {
+            await tg(env, "setWebhook", {
+              url: expectedUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+              allowed_updates: ["message", "callback_query", "pre_checkout_query"],
+              drop_pending_updates: false
+            });
+            await tg(env, "setMyCommands", { commands: [
+              { command: "start", description: "Главное меню WORLD TG SHOP" },
+              { command: "shop", description: "Открыть магазин" },
+              { command: "profile", description: "Профиль и оба баланса" },
+              { command: "balance", description: "Проверить баланс" },
+              { command: "orders", description: "Мои заказы" },
+              { command: "help", description: "Помощь" },
+              { command: "support", description: "Поддержка" }
+            ] });
+          }
+          webhookConfigured = true;
+        } catch (error) {
+          console.error("webhook_auto_setup_failed", String(error?.message || error));
+        }
+      }
+      return json({ ok: true, service: "WORLD TG SHOP Telegram Worker", database: db, counts, bot_token_configured: Boolean(env.BOT_TOKEN), webhook_secret_configured: Boolean(env.TELEGRAM_WEBHOOK_SECRET), webhook_configured: webhookConfigured });
     }
     if (request.method === "POST" && url.pathname === "/setup-webhook") {
       try { return await setupWebhook(request, env, url); } catch { return json({ error: "Webhook setup failed. Check bot token and Telegram bot permissions." }, 502); }
