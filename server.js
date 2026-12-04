@@ -252,6 +252,28 @@ async function migrateDatabase() {
 }
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use((req,res,next)=>{
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
+  res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
+  res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
+  next();
+});
+function memoryRateLimit(maxHits, windowMs, bucketName) {
+  const buckets = new Map();
+  return (req,res,next) => {
+    const now=Date.now();
+    const key=bucketName+':'+String(req.ip||req.socket.remoteAddress||'unknown').slice(0,96);
+    let bucket=buckets.get(key);
+    if(!bucket||now-bucket.startedAt>=windowMs){bucket={startedAt:now,hits:0};buckets.set(key,bucket);}
+    bucket.hits++;
+    if(bucket.hits>maxHits){res.setHeader('Retry-After',String(Math.max(1,Math.ceil((windowMs-(now-bucket.startedAt))/1000))));return res.status(429).json({error:'Слишком много запросов. Подождите немного.'});}
+    if(buckets.size>5000){for(const [k,v] of buckets)if(now-v.startedAt>windowMs*2)buckets.delete(k);}
+    next();
+  };
+}
 // Provider endpoint validation: keep webhook URLs directly on Render.
 // GET/HEAD checks must not enter payment processing; only signed POST events do.
 for (const path of ['/webhooks/cryptobot','/webhooks/rollypay']) {
@@ -317,6 +339,15 @@ app.post('/webhooks/telegram', express.json({ limit: '64kb' }), async (req,res) 
 });
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+app.use((req,res,next)=>{
+  let requested;
+  try { requested=decodeURIComponent(req.path).toLowerCase(); } catch { return res.sendStatus(400); }
+  if(/^\/(?:server|migrate|support-service|package)\.(?:js|json)$/.test(requested) ||
+     requested.startsWith('/database/') || requested.startsWith('/.git') ||
+     requested.startsWith('/.env') || requested.endsWith('.map') ||
+     requested==='/security_and_deployment.md') return res.sendStatus(404);
+  next();
+});
 app.use(express.static(path.join(__dirname), { index: false }));
 
 function verifyInitData(raw) {
@@ -478,6 +509,8 @@ app.post('/api/seller-applications', async (req,res) => {
   }catch(e){console.error('Seller application owner notification:',e.message);}
   res.json({success:true,id:application.id,notification_sent:notificationSent,message:notificationSent?'Заявка отправлена владельцу на рассмотрение.':'Заявка сохранена, но уведомление владельцу не доставлено. Повторите /sellerapplications в боте.'});
 });
+app.use('/api/buy',memoryRateLimit(10,60_000,'purchase'));
+app.use('/api',memoryRateLimit(240,60_000,'api'));
 app.use('/api',auth);
 app.post('/api/promos/create',roles('owner','admin','support'),async(req,res)=>{const type=String(req.body?.type||''),value=Number(req.body?.value),maxUses=Number(req.body?.max_uses||1),hours=Number(req.body?.expires_hours??(Number(req.body?.expires_days||0)*24));if(!['topup','discount_percent','discount_fixed'].includes(type)||!Number.isFinite(value)||value<=0||value>(type==='discount_percent'?100:1000000)||!Number.isInteger(maxUses)||maxUses<1||maxUses>100000||!Number.isInteger(hours)||hours<0||hours>87600)return res.status(400).json({error:'Проверьте тип, значение, лимит и срок действия (в часах).'});const code='WTS-'+crypto.randomBytes(5).toString('hex').toUpperCase();try{const q=await pool.query('INSERT INTO promo_codes(code,promo_type,value,max_uses,expires_at,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING code,promo_type,value,max_uses,expires_at',[code,type,value,maxUses,hours?new Date(Date.now()+hours*3600000):null,req.user.telegram_id]);res.json({success:true,promo:q.rows[0]});}catch(e){console.error('Promo create:',e.message);res.status(503).json({error:'Не удалось создать промокод.'});}});
 app.get('/api/promos',roles('owner','admin','support'),async(req,res)=>{try{const q=await pool.query('SELECT code,promo_type,value,max_uses,uses_count,expires_at,is_active,created_at FROM promo_codes ORDER BY created_at DESC LIMIT 100');res.json(q.rows);}catch(e){res.status(503).json({error:'Не удалось загрузить промокоды.'});}});
