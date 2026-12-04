@@ -7,6 +7,14 @@ const path=require('path');
 const supportService=require('./support-service');
 const app=express();
 const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.PGSSLMODE==='disable'?false:{rejectUnauthorized:false},max:8});
+async function logDatabaseIdentity(){
+  const identity=await pool.query("SELECT current_database() AS database,current_schema() AS schema,COALESCE(inet_server_addr()::text,'local') AS server_addr,pg_postmaster_start_time()::text AS started");
+  const x=identity.rows[0];
+  const fingerprint=crypto.createHash('sha256').update([x.database,x.schema,x.server_addr,x.started].join('|')).digest('hex').slice(0,12);
+  const counts=await pool.query("SELECT (SELECT COUNT(*) FROM users)::bigint AS users,(SELECT COUNT(*) FROM products)::bigint AS products,(SELECT COUNT(*) FROM orders)::bigint AS orders");
+  const row=counts.rows[0];
+  console.log('[Database identity]',{fingerprint,users:Number(row.users),products:Number(row.products),orders:Number(row.orders)});
+}
 const BOT_TOKEN=String(process.env.BOT_TOKEN||'').trim();
 const OWNER_ID=String(process.env.OWNER_TELEGRAM_ID||'8127900151');
 const PORT=Number(process.env.PORT||10000);
@@ -16,6 +24,7 @@ function limitRequests({windowMs,max,keyPrefix}){return async(req,res,next)=>{co
 app.use(express.json({limit:'4mb',verify:(req,res,buf)=>{if(req.originalUrl==='/webhooks/rollypay'||req.originalUrl==='/webhooks/cryptobot')req.rawBody=Buffer.from(buf)}}));
 app.use((req,res,next)=>{if(req.method==='GET'||req.path.startsWith('/webhooks/'))return next();const origin=req.get('origin');if(!origin)return res.status(403).json({error:'Запрос отклонён: отсутствует проверка источника.'});try{const a=new URL(origin);const originHost=a.host.toLowerCase(),requestHost=String(req.get('host')||'').toLowerCase(),forwardedHost=String(req.get('x-forwarded-host')||'').split(',')[0].trim().toLowerCase();if(a.protocol!=='https:'||(originHost!==requestHost&&originHost!==forwardedHost))return res.status(403).json({error:'Запрос отклонён: неверный источник.'});}catch{return res.status(403).json({error:'Неверный источник запроса.'});}next()});
 app.use('/api/auth/telegram',limitRequests({windowMs:15*60*1000,max:12,keyPrefix:'login'}));
+app.use('/api/auth/google',limitRequests({windowMs:15*60*1000,max:12,keyPrefix:'google-login'}));
 app.use('/api',limitRequests({windowMs:60*1000,max:180,keyPrefix:'api'}));
 const sha=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
 async function logTelegramBotIdentity(){const fingerprint=crypto.createHash('sha256').update(BOT_TOKEN).digest('hex').slice(0,12);try{const response=await fetch('https://api.telegram.org/bot'+BOT_TOKEN+'/getMe',{signal:AbortSignal.timeout(10000)});const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.description||'getMe rejected');console.log('[Telegram identity]',{username:data.result.username,id:data.result.id,tokenFingerprint:fingerprint})}catch(error){console.error('[Telegram identity] getMe failed',{tokenFingerprint:fingerprint,error:error.message})}}
@@ -239,4 +248,4 @@ app.post('/api/products/add',webAuth,async(req,res)=>{
 app.get('/api/activity',webAuth,async(req,res)=>{try{const [history,orders]=await Promise.all([pool.query('SELECT amount,type,description,created_at FROM transactions WHERE telegram_id=$1 ORDER BY created_at DESC LIMIT 50',[req.user.telegram_id]),pool.query('SELECT o.id,o.amount,o.status,o.created_at,p.title FROM orders o JOIN products p ON p.id=o.product_id WHERE o.buyer_id=$1 OR o.seller_id=$1 ORDER BY o.created_at DESC LIMIT 50',[req.user.telegram_id])]);res.json({history:history.rows,orders:orders.rows})}catch(e){res.status(503).json({error:'Не удалось загрузить историю.'})}});
 app.use(express.static(path.join(__dirname,'website')));
 app.get('*',(req,res)=>res.sendFile(path.join(__dirname,'website','index.html')));
-ensureSchema().then(async()=>{await supportService.initSupport(pool);app.listen(PORT,'0.0.0.0',()=>{console.log('WORLD TG SHOP website listening on '+PORT);logTelegramBotIdentity()})}).catch(e=>{console.error('Website startup:',e);process.exit(1)});
+ensureSchema().then(async()=>{await supportService.initSupport(pool);await logDatabaseIdentity();console.log('[Auth readiness]',{turnstileSecretConfigured:Boolean(process.env.TURNSTILE_SECRET),googleClientIdConfigured:Boolean(String(process.env.GOOGLE_CLIENT_ID||'292259653535-pvt6ujnlaitau9v3gehmqahucretovg6.apps.googleusercontent.com').trim()),telegramBotConfigured:Boolean(BOT_TOKEN)});app.listen(PORT,'0.0.0.0',()=>{console.log('WORLD TG SHOP website listening on '+PORT);logTelegramBotIdentity()})}).catch(e=>{console.error('Website startup:',e);process.exit(1)});
