@@ -75,7 +75,7 @@ GitHub Actions runs syntax validation on the production Worker source snapshots.
 
 ## Legacy PostgreSQL files
 
-The following files are retained only as historical reference:
+The previous Node.js/PostgreSQL backend is disabled. `server.js`, `migrate.js` and `support-service.js` are explicit guard stubs; `database/schema.sql` contains no executable PostgreSQL DDL:
 - `server.js`
 - `migrate.js`
 - `database/schema.sql`
