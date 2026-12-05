@@ -1586,7 +1586,7 @@ async function handleTelegramBotMessage(message) {
 }
 async function registerTelegramWebhook() {
   if(!appOrigin||!process.env.TELEGRAM_WEBHOOK_SECRET){console.warn('Telegram webhook not registered: APP_ORIGIN or TELEGRAM_WEBHOOK_SECRET is missing');return;}
-  let webhookOrigin=String(process.env.TELEGRAM_WEBHOOK_ORIGIN||'https://world-shop-render.onrender.com').trim();
+  let webhookOrigin=String(process.env.TELEGRAM_WEBHOOK_ORIGIN||'https://world-tg-bot.worldtgshop.workers.dev').trim();
   while(webhookOrigin.endsWith('/')) webhookOrigin=webhookOrigin.slice(0,-1);
   const url=new URL('/webhooks/telegram',webhookOrigin).toString();
   await telegramRequest('setWebhook',{url,secret_token:process.env.TELEGRAM_WEBHOOK_SECRET,allowed_updates:['message','pre_checkout_query','callback_query'],drop_pending_updates:false});
@@ -2194,7 +2194,7 @@ async function configureRollyPayWebhook() {
     console.warn('RollyPay callback URL not configured: terminal ID, API key or APP_ORIGIN is missing');
     return;
   }
-  const callbackUrl=String(process.env.ROLLYPAY_WEBHOOK_URL||new URL('/webhooks/rollypay',String(process.env.TELEGRAM_WEBHOOK_ORIGIN||'https://world-shop-render.onrender.com').replace(/\/$/,''))).trim();
+  const callbackUrl=String(process.env.ROLLYPAY_WEBHOOK_URL||new URL('/webhooks/rollypay','https://world-shop-payment-hooks.worldtgshop.workers.dev')).trim();
   if(!/^https:\/\//i.test(callbackUrl)) throw new Error('ROLLYPAY_WEBHOOK_URL must be an HTTPS URL');
   await rollyRequest('PUT','/terminals/'+encodeURIComponent(terminalId),{callback_url:callbackUrl});
   console.log('RollyPay callback URL configured');
