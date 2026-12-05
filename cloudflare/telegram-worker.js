@@ -556,7 +556,10 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
   return reply({success:true,message:"Товар удалён из каталога."});
  }
 
- if(path==="/health/payments"&&request.method==="GET")return reply({ready:false,providers:{cryptobot:false,rollapay:false,sbp:false,ton:false,stars:false},message:"Платёжные провайдеры пока не подключены."});
+ if(path==="/health/payments"&&request.method==="GET"){
+  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN),xrocket=Boolean(env.XROCKET_API_TOKEN&&env.XROCKET_WEBHOOK_SECRET);
+  return reply({ready:rolly||cryptoPay||xrocket,providers:{cryptobot:cryptoPay,rollapay:rolly,sbp:rolly,crypto:rolly,xrocket,ton:false,telegram_stars:false},missing:{rollypay_api_key:!env.ROLLYPAY_API_KEY,rollypay_signing_secret:!env.ROLLYPAY_SIGNING_SECRET,cryptopay_api_token:!env.CRYPTOPAY_API_TOKEN,xrocket_api_token:!env.XROCKET_API_TOKEN,xrocket_webhook_secret:!env.XROCKET_WEBHOOK_SECRET},message:"Состояние зависит от наличия секретов платёжных систем."});
+ }
  if(path==="/api/promos"&&request.method==="GET"){
   if(!user||!["owner","admin","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
   const q=await env.DB.prepare("SELECT id,code,promo_type,value,max_uses,uses_count,expires_at,is_active,created_at FROM promo_codes ORDER BY created_at DESC LIMIT 200").all();
@@ -822,7 +825,42 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
   if(!Number(r?.meta?.changes||0))return reply({error:"Пользователь не найден."},404);
   return reply({success:true,message:"Пользователь заблокирован."});
  }
- if(path==="/api/payment/create"&&request.method==="POST")return reply({error:"Пополнение временно недоступно: платёжные провайдеры ещё не подключены. Средства не списываются."},503);
+ if(path==="/api/payment/create"&&request.method==="POST"){
+  if(!user)return reply({error:"Необходимо войти через Telegram."},401);
+  const d=await body(),method=String(d.method||"").toLowerCase(),amount=Math.round(Number(d.amount)*100)/100;
+  if(!Number.isFinite(amount)||amount<10||amount>100000)return reply({error:"Сумма должна быть от 10 до 100 000 ₽."},400);
+  if(!["cryptobot","sbp","crypto"].includes(method))return reply({error:"Этот способ оплаты пока недоступен."},400);
+  if(method==="cryptobot"&&!env.CRYPTOPAY_API_TOKEN)return reply({error:"Crypto Pay ещё не настроен в Cloudflare Secrets. Платёж не создан."},503);
+  if((method==="sbp"||method==="crypto")&&(!env.ROLLYPAY_API_KEY||!env.ROLLYPAY_SIGNING_SECRET))return reply({error:"RollyPay ещё не настроен в Cloudflare Secrets. Платёж не создан."},503);
+  const provider=method,idem="wts_"+siteHex(crypto.getRandomValues(new Uint8Array(16)));
+  const created=await env.DB.prepare("INSERT INTO payments(provider,telegram_id,amount,currency,status,idempotency_key,expires_at) VALUES(?,?,?,'RUB','pending',?,datetime('now','+1 hour')) RETURNING id").bind(provider,user.telegram_id,amount,idem).first();
+  const paymentId=Number(created?.id||0);if(!paymentId)return reply({error:"Не удалось создать запись платежа."},503);
+  try{
+   let externalId="",paymentUrl="",providerResult={};
+   if(method==="cryptobot"){
+    const payload={currency_type:"fiat",fiat:"RUB",amount:amount.toFixed(2),accepted_assets:"USDT,TON,BTC,ETH,LTC,BNB,TRX,USDC",description:"Пополнение WORLD TG SHOP #"+paymentId,payload:String(paymentId),expires_in:3600,allow_comments:false,allow_anonymous:false};
+    const response=await fetch("https://pay.crypt.bot/api/createInvoice",{method:"POST",headers:{"content-type":"application/json","Crypto-Pay-API-Token":env.CRYPTOPAY_API_TOKEN},body:JSON.stringify(payload)});
+    providerResult=await response.json().catch(()=>({}));
+    if(!response.ok||!providerResult.ok||!providerResult.result?.invoice_id)throw new Error("Crypto Pay не создал счёт.");
+    externalId=String(providerResult.result.invoice_id);
+    paymentUrl=String(providerResult.result.bot_invoice_url||providerResult.result.web_app_invoice_url||"");
+   }else{
+    const nonce=siteHex(crypto.getRandomValues(new Uint8Array(16)));
+    const payload={amount:amount.toFixed(2),payment_currency:"RUB",payment_method:method,order_id:"wts_"+paymentId,description:"Пополнение WORLD TG SHOP #"+paymentId,success_redirect_url:SITE_URL+"profile?payment=success",fail_redirect_url:SITE_URL+"profile?payment=failed"};
+    const response=await fetch("https://rollypay.io/api/v1/payments",{method:"POST",headers:{"content-type":"application/json","X-API-Key":env.ROLLYPAY_API_KEY,"X-Nonce":nonce},body:JSON.stringify(payload)});
+    providerResult=await response.json().catch(()=>({}));
+    if(!response.ok||!providerResult.payment_id)throw new Error("RollyPay не создал счёт.");
+    externalId=String(providerResult.payment_id);paymentUrl=String(providerResult.pay_url||"");
+   }
+   if(!/^https:\/\//i.test(paymentUrl))throw new Error("Провайдер не вернул безопасную HTTPS-ссылку на оплату.");
+   await env.DB.prepare("UPDATE payments SET provider_payment_id=?,provider_payload=? WHERE id=?").bind(externalId,JSON.stringify(providerResult).slice(0,12000),paymentId).run();
+   return reply({success:true,paymentId,paymentUrl});
+  }catch(error){
+   await env.DB.prepare("UPDATE payments SET status='failed',provider_payload=? WHERE id=? AND status='pending'").bind(JSON.stringify({error:String(error?.message||error)}),paymentId).run();
+   console.error("payment_create_failed",method,paymentId,String(error?.message||error));
+   return reply({error:"Не удалось создать платёж у провайдера. Деньги не списаны. Попробуй позже."},502);
+  }
+ }
  if(path==="/api/payment/manual-transfer"&&request.method==="POST")return reply({error:"Ручное подтверждение платежей временно отключено."},503);
  if(path.startsWith("/api/payment/status/")&&request.method==="GET"){
   if(!user)return reply({error:"Необходимо войти."},401);
@@ -918,8 +956,121 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(!["paid","delivered","completed"].includes(order.status))return reply({error:"Данные заказа пока недоступны."},409);
   return reply({success:true,delivery:null,message:"Заказ принят продавцом. Автоматическая выдача для этого товара не настроена."});
  }
- if(path==="/api/payment/methods"&&request.method==="GET")return reply({cryptobot:false,owner_transfer:false,direct_transfer:false,telegram_stars:false,sbp:false,crypto:false});
+ if(path==="/api/payment/methods"&&request.method==="GET"){
+  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN);
+  return reply({cryptobot:cryptoPay,sbp:rolly,crypto:rolly,direct_transfer:false,owner_transfer:false,telegram_stars:false});
+ }
  return reply({error:"Раздел ещё переносится на Cloudflare."},503);
+}
+
+// Verify payment-provider signatures over the original request body.
+const paymentEncoder=new TextEncoder();
+const paymentHex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
+function paymentHexEqual(a,b){a=String(a||"").toLowerCase();b=String(b||"").toLowerCase();if(!/^[a-f0-9]+$/.test(a)||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
+async function paymentHmac(secret,message,keyIsDigest=false){
+ const keyBytes=keyIsDigest?secret:paymentEncoder.encode(String(secret));
+ const key=await crypto.subtle.importKey("raw",keyBytes,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return paymentHex(await crypto.subtle.sign("HMAC",key,paymentEncoder.encode(message)));
+}
+async function applyProviderPayment(env,provider,providerPaymentId,amount,currency,status,payload,internalId){
+ let payment=null;
+ const id=String(providerPaymentId||"");
+ if(id){
+  if(provider==="rollypay")payment=await env.DB.prepare("SELECT id,telegram_id,amount,currency,status,provider FROM payments WHERE provider IN ('sbp','crypto') AND provider_payment_id=?").bind(id).first();
+  else payment=await env.DB.prepare("SELECT id,telegram_id,amount,currency,status,provider FROM payments WHERE provider=? AND provider_payment_id=?").bind(provider,id).first();
+ }
+ if(!payment&&Number.isSafeInteger(Number(internalId))&&Number(internalId)>0){
+  if(provider==="rollypay")payment=await env.DB.prepare("SELECT id,telegram_id,amount,currency,status,provider FROM payments WHERE id=? AND provider IN ('sbp','crypto')").bind(Number(internalId)).first();
+  else payment=await env.DB.prepare("SELECT id,telegram_id,amount,currency,status,provider FROM payments WHERE id=? AND provider=?").bind(Number(internalId),provider).first();
+ }
+ if(!payment)return {found:false,credited:false};
+ const state=String(status||"").toLowerCase();
+ if(state==="paid"){
+  const n=Number(amount),c=String(currency||"").toUpperCase();
+  if(!Number.isFinite(n)||Math.abs(n-Number(payment.amount))>=0.005||c!==String(payment.currency||"RUB").toUpperCase())return {found:true,mismatch:true,credited:false};
+  const reference="payment_"+payment.id;
+  const results=await env.DB.batch([
+   env.DB.prepare("UPDATE payments SET status='paid',paid_at=CURRENT_TIMESTAMP,provider_payload=? WHERE id=? AND status<>'paid' AND ABS(CAST(amount AS REAL)-CAST(? AS REAL))<0.005 AND UPPER(currency)=? RETURNING id").bind(JSON.stringify(payload||{}).slice(0,12000),payment.id,n,c),
+   env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT telegram_id,amount,'topup',?,'Пополнение через '||provider FROM payments WHERE id=? AND status='paid' AND changes()=1 ON CONFLICT(reference) DO NOTHING").bind(reference,payment.id),
+   env.DB.prepare("UPDATE users SET balance=balance+(SELECT amount FROM transactions WHERE reference=?),updated_at=CURRENT_TIMESTAMP WHERE telegram_id=(SELECT telegram_id FROM payments WHERE id=?) AND changes()=1").bind(reference,payment.id)
+  ]);
+  const changed=Number(results?.[0]?.results?.length||results?.[0]?.meta?.changes||0)>0;
+  return {found:true,credited:changed,duplicate:!changed};
+ }
+ if(["expired","canceled","cancelled","failed"].includes(state)){
+  await env.DB.prepare("UPDATE payments SET status=?,provider_payload=? WHERE id=? AND status<>'paid'").bind(state==="canceled"?"cancelled":state,JSON.stringify(payload||{}).slice(0,12000),payment.id).run();
+  return {found:true,credited:false};
+ }
+ if(["refunded","chargeback"].includes(state)){
+  await env.DB.prepare("UPDATE payments SET status=?,provider_payload=? WHERE id=?").bind(state,JSON.stringify(payload||{}).slice(0,12000),payment.id).run();
+  await send(env,OWNER_ID,"⚠️ Платёж #"+payment.id+" получил статус "+state+". Проверь возврат/чарджбэк и баланс вручную; автоматическое списание не выполнялось.").catch(()=>{});
+  return {found:true,credited:false,review:true};
+ }
+ return {found:true,credited:false,ignored:true};
+}
+async function paymentProviderWebhook(request,env,provider){
+ const raw=await request.text();
+ if(raw.length>65536)return json({ok:false,error:"payload_too_large"},413);
+ let expected="",signature="",event=null;
+ try{
+  if(provider==="rollypay"){
+   if(!env.ROLLYPAY_SIGNING_SECRET)return json({ok:false,error:"rollypay_signing_secret_not_configured"},503);
+   const timestamp=String(request.headers.get("x-timestamp")||"");
+   const seconds=Number(timestamp)>1e12?Number(timestamp)/1000:Number(timestamp);
+   if(!Number.isFinite(seconds)||Math.abs(Date.now()/1000-seconds)>300)return json({ok:false,error:"stale_timestamp"},401);
+   signature=String(request.headers.get("x-signature")||"");
+   expected=await paymentHmac(env.ROLLYPAY_SIGNING_SECRET,timestamp+"."+raw);
+  }else if(provider==="cryptobot"){
+   if(!env.CRYPTOPAY_API_TOKEN)return json({ok:false,error:"cryptopay_token_not_configured"},503);
+   signature=String(request.headers.get("crypto-pay-api-signature")||"");
+   const tokenDigest=await crypto.subtle.digest("SHA-256",paymentEncoder.encode(env.CRYPTOPAY_API_TOKEN));
+   expected=await paymentHmac(tokenDigest,raw,true);
+  }else if(provider==="xrocket"){
+   if(!env.XROCKET_WEBHOOK_SECRET)return json({ok:false,error:"xrocket_webhook_secret_not_configured"},503);
+   const timestamp=String(request.headers.get("signature-timestamp")||"");
+   if(String(request.headers.get("signature-version")||"")!=="v1"||!Number.isFinite(Number(timestamp))||Math.abs(Date.now()-Number(timestamp))>300000)return json({ok:false,error:"invalid_signature_version_or_timestamp"},401);
+   signature=String(request.headers.get("signature")||"");
+   expected=await paymentHmac(env.XROCKET_WEBHOOK_SECRET,timestamp+"."+raw);
+  }else return json({ok:false,error:"unknown_provider"},404);
+  if(!paymentHexEqual(expected,signature))return json({ok:false,error:"invalid_signature"},401);
+  event=JSON.parse(raw);
+ }catch(error){
+  console.error("payment_webhook_verify_failed",provider,String(error?.message||error));
+  return json({ok:false,error:"invalid_webhook"},400);
+ }
+ try{
+  if(provider==="rollypay"){
+   if(event.test===true||String(request.headers.get("x-test-mode")||"").toLowerCase()==="true")return json({ok:true,test:true});
+   const result=await applyProviderPayment(env,"rollypay",event.payment_id,event.amount,event.currency,event.status,event, String(event.order_id||"").replace(/^wts_/,""));
+   if(!result.found)return json({ok:false,error:"payment_not_found"},404);
+   if(result.mismatch)return json({ok:false,error:"amount_or_currency_mismatch"},409);
+   return json({ok:true,credited:Boolean(result.credited),duplicate:Boolean(result.duplicate)});
+  }
+  if(provider==="cryptobot"){
+   if(event.update_type!=="invoice_paid"||event.payload?.status!=="paid")return json({ok:true,ignored:true});
+   const invoice=event.payload||{};
+   const internalId=String(invoice.payload||"").replace(/^wts_/,"");
+   const currency=invoice.fiat||invoice.asset||"";
+   const amount=invoice.amount||invoice.paid_amount;
+   const result=await applyProviderPayment(env,"cryptobot",String(invoice.invoice_id||""),amount,currency,"paid",event,internalId);
+   if(!result.found)return json({ok:false,error:"payment_not_found"},404);
+   if(result.mismatch)return json({ok:false,error:"amount_or_currency_mismatch"},409);
+   return json({ok:true,credited:Boolean(result.credited),duplicate:Boolean(result.duplicate)});
+  }
+  if(provider==="xrocket"){
+   if(event.type!=="invoice"||event.data?.event!=="payment_status_changed"||event.data?.payment?.status!=="paid"||!event.data?.payment?.finalizedAt)return json({ok:true,ignored:true});
+   const invoice=event.data.invoice||{};
+   const internalId=String(invoice.clientInvoiceId||"").replace(/^wts_/,"");
+   const result=await applyProviderPayment(env,"xrocket",String(invoice.id||""),invoice.priceAmount,invoice.priceCurrency,"paid",event,internalId);
+   if(!result.found)return json({ok:false,error:"payment_not_found"},404);
+   if(result.mismatch)return json({ok:false,error:"amount_or_currency_mismatch"},409);
+   return json({ok:true,credited:Boolean(result.credited),duplicate:Boolean(result.duplicate)});
+  }
+ }catch(error){
+  console.error("payment_webhook_processing_failed",provider,String(error?.message||error));
+  return json({ok:false,error:"payment_processing_failed"},500);
+ }
+ return json({ok:true,ignored:true});
 }
 
 export default {
@@ -1022,6 +1173,9 @@ export default {
         "referrer-policy":"no-referrer"
       }});
     }
+    if (request.method === "POST" && url.pathname === "/webhooks/rollypay") return paymentProviderWebhook(request,env,"rollypay");
+    if (request.method === "POST" && url.pathname === "/webhooks/cryptobot") return paymentProviderWebhook(request,env,"cryptobot");
+    if (request.method === "POST" && url.pathname === "/webhooks/xrocket") return paymentProviderWebhook(request,env,"xrocket");
     if (request.method === "POST" && url.pathname === "/setup-webhook") {
       try { return await setupWebhook(request, env, url); } catch { return json({ error: "Webhook setup failed. Check bot token and Telegram bot permissions." }, 502); }
     }
