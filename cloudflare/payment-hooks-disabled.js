@@ -1,18 +1,41 @@
 export default {
   async fetch(request, env) {
-    const url=new URL(request.url),path=url.pathname;
-    if(path==="/health"&&(request.method==="GET"||request.method==="HEAD")){
-      const body=JSON.stringify({ok:true,service:"WORLD TG SHOP payment gateway",mode:"disabled",providers:{sbp:false,cryptobot:false,rollypay:false,xrocket:false,ton:false,telegram_stars:false}});
-      return new Response(request.method==="HEAD"?null:body,{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const respond = (data, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
+    if (path === "/health" && (request.method === "GET" || request.method === "HEAD")) {
+      if (!env.BACKEND?.fetch) return respond({ ok: false, service: "WORLD TG SHOP payment gateway", mode: "backend_binding_missing" }, 503);
+      const response = await env.BACKEND.fetch(new Request("https://world-tg-bot.worldtgshop.workers.dev/health/payments", { method: "GET" }));
+      const data = await response.json().catch(() => ({}));
+      return new Response(JSON.stringify({ ok: response.ok, service: "WORLD TG SHOP payment gateway", mode: data.ready ? "provider_credentials_present" : "awaiting_provider_credentials", ...data }), {
+        status: response.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+      });
     }
-    if(path==="/webhooks/telegram"&&request.method==="POST"){
-      const headers=new Headers(request.headers);headers.delete("host");
-      if (!env.BACKEND?.fetch) return Response.json({ok:false,error:"backend_service_binding_missing"},{status:503,headers:{"cache-control":"no-store"}});
-      return await env.BACKEND.fetch(new Request("https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram",{method:"POST",headers,body:request.body,redirect:"manual"}));
+    if (path === "/health/telegram" && (request.method === "GET" || request.method === "HEAD")) {
+      if (!env.BACKEND?.fetch) return respond({ ok: false, error: "backend_binding_missing" }, 503);
+      const response = await env.BACKEND.fetch(new Request("https://world-tg-bot.worldtgshop.workers.dev/health.json", { method: "GET" }));
+      return new Response(request.method === "HEAD" ? null : await response.text(), {
+        status: response.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+      });
     }
-    if(["/webhooks/rollypay","/api/payments/rollypay/webhook","/webhooks/cryptobot","/api/payments/cryptobot/webhook"].includes(path)){
-      return Response.json({ok:false,error:"payment_providers_disabled",message:"Платёжные провайдеры пока отключены. Средства не принимаются."},{status:503,headers:{"cache-control":"no-store"}});
+    const aliases = {
+      "/api/payments/rollypay/webhook": "/webhooks/rollypay",
+      "/api/payments/cryptobot/webhook": "/webhooks/cryptobot",
+      "/api/payments/xrocket/webhook": "/webhooks/xrocket"
+    };
+    const destination = aliases[path] || path;
+    const allowed = ["/webhooks/telegram", "/webhooks/rollypay", "/webhooks/cryptobot", "/webhooks/xrocket"];
+    if (request.method === "POST" && allowed.includes(destination)) {
+      if (!env.BACKEND?.fetch) return respond({ ok: false, error: "backend_service_binding_missing" }, 503);
+      const headers = new Headers(request.headers);
+      headers.delete("host");
+      return await env.BACKEND.fetch(new Request("https://world-tg-bot.worldtgshop.workers.dev" + destination, {
+        method: "POST", headers, body: request.body, redirect: "manual"
+      }));
     }
-    return new Response("Not Found",{status:404,headers:{"cache-control":"no-store"}});
+    if (path === "/webhooks/ton" && request.method === "POST") {
+      return respond({ ok: false, error: "ton_chain_monitor_not_configured", message: "TON/USDT direct payments are disabled; no automatic wallet monitor is configured." }, 503);
+    }
+    return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store" } });
   }
 };
