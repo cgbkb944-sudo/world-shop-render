@@ -1,37 +1,58 @@
-# WORLD TG SHOP — Cloudflare Telegram Worker
+# WORLD TG SHOP — Cloudflare production
 
-## Runtime
-- Worker: `world-tg-bot`
-- D1 binding: `DB`
-- D1 database: `world-shop-db-migration` (`977780c2-22ee-4b79-bbed-9f7da2683433`)
-- Telegram webhook: `/webhooks/telegram`
-- Health check: `/health`
+Production runtime: Cloudflare Workers + D1 only.
 
-This Worker is the Cloudflare-native Telegram bot entrypoint. It uses D1 directly; it does not use PostgreSQL, Express, or the Render database.
+## Active Cloudflare Workers
 
-## Required Worker secrets
-Add these under **Workers & Pages → world-tg-bot → Settings → Variables and Secrets**:
-- `BOT_TOKEN`: token from @BotFather.
-- `TELEGRAM_WEBHOOK_SECRET`: a random string of 32–64 characters. Use the same value to authorize the one-time setup request.
+- `world-tg-bot` — Telegram webhook, shared API, sessions, authentication, catalogue, orders, balances and seller review commands.
+- `world-tg-site` — public website. It serves the site and proxies same-origin `/api/*` requests to `world-tg-bot`.
+- `world-tg-miniapp` — Telegram Mini App. It proxies the shared API to `world-tg-bot`.
+- `world-shop-sellers` — seller application form, with records written directly to D1.
+- `world-tg-about` — informational pages.
+- `world-shop-payment-hooks` — disabled payment endpoints; Telegram webhook requests are forwarded to `world-tg-bot`.
 
-Do not put secrets in Git or send them in chat.
+The website, Mini App and bot use one shared API and the existing D1 database. Site and Mini App do not need independent database bindings.
 
-## Register Telegram webhook
-After both secrets are saved, open:
-`https://world-tg-bot.worldtgshop.workers.dev/health`
+## D1
 
-The health request automatically checks and registers the Telegram webhook and command list. Telegram then posts updates to `/webhooks/telegram`. The `/setup-webhook` POST endpoint is also available for a manual setup request with the `x-setup-secret` header.
+- Database: `world-shop-db-migration`
+- Bot binding: `DB`
+- Seller Worker binding: `DB`
 
-The bot must be an administrator of `@world_tg_shop` so Telegram allows it to reliably check channel membership.
+No destructive migration is required. Existing users, products, balances, orders, payments and seller applications are preserved.
 
-## Current migrated bot functions
-- /start and main menu
-- channel subscription gate and one-time +10 RUB reward
-- catalog and product cards
-- buyer and seller balance display
-- orders and transaction history
-- support ticket/message capture
-- account ban enforcement
-- links to the existing Cloudflare Mini App for checkout and full account management
+## Required bot bindings
 
-The full Render application includes many additional API, payment, seller, moderation, and support workflows. Those are not automatically migrated by this Worker and must be ported and tested separately before switching all shop traffic.
+Existing secrets:
+- `BOT_TOKEN`
+- `TELEGRAM_WEBHOOK_SECRET`
+
+Additional configuration:
+- `GOOGLE_CLIENT_ID` — plain-text Worker variable required to enable Google login.
+- `TURNSTILE_SECRET_KEY` — Worker secret required to enable server-side Turnstile validation. The site already renders the public Turnstile widget.
+
+Never commit secret values to Git or send them in chat.
+
+## Authentication
+
+- Telegram Login Widget signature is verified by the bot Worker using the Bot API token.
+- Successful login creates a 30-day HttpOnly, Secure, SameSite=Lax session cookie. Only the SHA-256 digest is stored in D1.
+- Google login verifies the Google ID token and links it to an existing Telegram account. Users must first log in through Telegram and link Google in their profile.
+- When `TURNSTILE_SECRET_KEY` is set, the bot Worker verifies Turnstile tokens server-side before website login.
+- Set the exact website hostname in @BotFather using `/setdomain` for `@World_tg_shop_bot`.
+
+## Seller onboarding
+
+1. User sends `/apply` to the bot or taps “Стать продавцом”.
+2. Bot issues a one-time `WTS-APPLY-...` code valid for 30 minutes.
+3. Seller Worker validates the code, checks the Telegram username and writes the application directly to D1.
+4. Owner reviews applications with `/sellerapps`, `/sellerapprove ID` or `/sellerreject ID`.
+5. Approval creates a one-time seller activation key and sends it to the applicant in Telegram.
+
+## Payments
+
+All payment providers remain disabled. The legacy payment proxy has been removed. The payment Worker returns HTTP 503 for provider webhook endpoints and does not accept or process payments.
+
+## Legacy sources
+
+`server.js`, `migrate.js`, `database/schema.sql`, `support-service.js` and the old PostgreSQL modules are historical references only. They are not deployed to production and must not be run against D1.
