@@ -1,15 +1,11 @@
 {
-  "name": "world-shop",
-  "version": "1.0.0",
-  "description": "World TG Shop Backend",
-  "main": "server.js",
+  "name": "world-tg-shop-cloudflare",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "WORLD TG SHOP production Worker source snapshots",
   "scripts": {
-    "start": "node migrate.js && node server.js",
-    "check": "node --check server.js && node --check script.js && node --check migrate.js"
-  },
-  "dependencies": {
-    "express": "^4.19.2",
-    "pg": "^8.11.3",
-    "qrcode": "^1.5.4"
+    "start": "node -e \"console.error('WORLD TG SHOP production runs on Cloudflare Workers. Do not start the legacy Express server.'); process.exit(1)\"",
+    "check": "node --check cloudflare/telegram-worker.js && node --check cloudflare/site-worker.js && node --check cloudflare/miniapp-worker.js && node --check cloudflare/sellers-worker.js && node --check cloudflare/payment-hooks-disabled.js"
   }
 }
