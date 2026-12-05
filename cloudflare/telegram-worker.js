@@ -948,13 +948,31 @@ export default {
           console.error("webhook_health_check_failed", telegramError);
         }
       }
+      let webhookRouteProbe = { ok: false, status: null, error: null };
+      if (env.TELEGRAM_WEBHOOK_SECRET) {
+        try {
+          const probeResponse = await fetch(new Request(new URL("/webhooks/telegram", url.origin), {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-telegram-bot-api-secret-token": env.TELEGRAM_WEBHOOK_SECRET
+            },
+            body: "{}"
+          }));
+          webhookRouteProbe = { ok: probeResponse.status === 200, status: probeResponse.status, error: null };
+          await probeResponse.body?.cancel();
+        } catch (error) {
+          webhookRouteProbe = { ok: false, status: null, error: String(error?.message || error) };
+        }
+      }
       const health = {
-        ok: Boolean(db && env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && webhookConfigured && !webhookInfo?.last_error_message),
+        ok: Boolean(db && env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && webhookConfigured && webhookRouteProbe.ok && !webhookInfo?.last_error_message),
         service: "WORLD TG SHOP Telegram Worker",
         database: db, counts,
         bot_token_configured: Boolean(env.BOT_TOKEN),
         webhook_secret_configured: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
         webhook_configured: webhookConfigured,
+        webhook_route_probe: webhookRouteProbe,
         telegram_bot: telegramBot?.username || null,
         webhook_info: webhookInfo,
         telegram_error: telegramError
@@ -966,7 +984,7 @@ export default {
       const state = value => value ? "Работает" : "Требует проверки";
       const cls = value => value ? "ok" : "bad";
       const webhookUrl = webhookInfo?.url || "Webhook пока не настроен";
-      const lastError = webhookInfo?.last_error_message || telegramError || "";
+      const lastError = webhookInfo?.last_error_message || telegramError || webhookRouteProbe.error || "";
       const lastErrorAt = webhookInfo?.last_error_date ? new Date(webhookInfo.last_error_date * 1000).toLocaleString("ru-RU") : "";
       const html = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#081321"><title>WORLD TG SHOP · Проверка системы</title>' +
       '<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:28px 16px;background:radial-gradient(ellipse at 12% 0%,#173b62 0,transparent 42%),radial-gradient(ellipse at 100% 80%,#123b45 0,transparent 38%),#07111d;color:#eef8ff;font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif}main{width:min(760px,100%);margin:4vh auto}.brand{display:flex;align-items:center;gap:13px;margin-bottom:24px}.logo{width:48px;height:48px;display:grid;place-items:center;border-radius:16px;background:linear-gradient(140deg,#4c9bff,#1d9a9a);font-weight:900;font-size:22px;box-shadow:0 10px 30px #227d9b55}.brand small{display:block;color:#86a8c3;font-size:11px;letter-spacing:.18em;font-weight:800}.brand b{font-size:18px;letter-spacing:.04em}.panel{padding:clamp(20px,4vw,34px);border:1px solid #8fc9db30;border-radius:25px;background:linear-gradient(145deg,#142b42ed,#0a1929f5);box-shadow:0 28px 90px #0007}.eyebrow{color:#67e1d8;font-size:10px;font-weight:900;letter-spacing:.18em}.headline{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}.headline h1{font-size:clamp(26px,5vw,38px);letter-spacing:-.05em;margin:7px 0 8px}.pill{padding:7px 11px;border-radius:999px;font-size:11px;font-weight:800}.pill.ok{background:#1b715c55;color:#8ff0c6;border:1px solid #54d6a355}.pill.bad{background:#7a344455;color:#ffb1b8;border:1px solid #ff8e9b55}.desc{color:#9eb5c9;margin:0 0 24px;font-size:13px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.item{padding:16px;border:1px solid #9cc9df20;border-radius:16px;background:#ffffff06}.item span{display:block;color:#91abc2;font-size:11px}.item strong{display:block;margin-top:5px;font-size:14px;overflow-wrap:anywhere}.item strong.ok{color:#8ff0c6}.item strong.bad{color:#ffb1b8}.counts{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}.count{padding:9px 12px;border-radius:12px;background:#071727;border:1px solid #8fc9db22;color:#b9d1e4;font-size:12px}.error{margin-top:16px;padding:13px 15px;border-radius:13px;background:#6c293a40;border:1px solid #ff8e9b55;color:#ffc1c7;font-size:12px;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}.actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:13px;text-decoration:none;font-size:12px;font-weight:800;color:#efffff;background:linear-gradient(110deg,#217fbe,#168e8a)}.actions a.secondary{background:#ffffff08;border:1px solid #9cc9df33}.foot{margin-top:18px;color:#718da5;font-size:10px;text-align:center}@media(max-width:520px){.grid{grid-template-columns:1fr}.panel{border-radius:20px}}</style></head><body><main>' +
@@ -977,6 +995,7 @@ export default {
       '<div class="item"><span>Токен Telegram-бота</span><strong class="'+cls(Boolean(env.BOT_TOKEN))+'">'+state(Boolean(env.BOT_TOKEN))+'</strong></div>' +
       '<div class="item"><span>Секрет webhook</span><strong class="'+cls(Boolean(env.TELEGRAM_WEBHOOK_SECRET))+'">'+state(Boolean(env.TELEGRAM_WEBHOOK_SECRET))+'</strong></div>' +
       '<div class="item"><span>Webhook Telegram</span><strong class="'+cls(webhookConfigured)+'">'+state(webhookConfigured)+'</strong></div>' +
+      '<div class="item"><span>Обработчик webhook</span><strong class="'+cls(webhookRouteProbe.ok)+'">'+(webhookRouteProbe.ok ? "HTTP "+webhookRouteProbe.status+" · отвечает" : "Проверка не пройдена"+(webhookRouteProbe.status ? " · HTTP "+webhookRouteProbe.status : ""))+'</strong></div>' +
       '<div class="item"><span>Telegram-бот</span><strong>'+esc(telegramBot?.username ? "@"+telegramBot.username : "Не удалось получить имя")+'</strong></div>' +
       '<div class="item"><span>Ожидающие обновления</span><strong>'+Number(webhookInfo?.pending_update_count || 0)+'</strong></div></div>' +
       '<div class="counts"><span class="count">Пользователи: '+Number(counts.users || 0)+'</span><span class="count">Товары: '+Number(counts.products || 0)+'</span><span class="count">Заказы: '+Number(counts.orders || 0)+'</span></div>' +
