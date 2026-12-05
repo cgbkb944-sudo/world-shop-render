@@ -206,6 +206,13 @@ async function handleMessage(env, message) {
   if (["/start", "/shop", "/help", "/balance", "/profile", "/orders", "/support", "/apply"].includes(command)) {
     if (!(await requireMembership(env, id, chatId))) return;
     const startArg=command==="/start"?(text.split(/\s+/)[1]||""):"";
+    if(command==="/start"&&/^web_[a-f0-9]{24}$/i.test(startArg)){
+      const codeHash=siteHex(await siteSha(startArg.slice(4).toLowerCase()));
+      const confirmed=await env.DB.prepare("UPDATE web_login_tokens SET telegram_id=?,confirmed_at=CURRENT_TIMESTAMP WHERE token_hash=? AND telegram_id IS NULL AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP RETURNING token_hash").bind(id,codeHash).first();
+      if(!confirmed){await send(env,chatId,"Ссылка для входа устарела или уже использована. Вернитесь на сайт и создайте новую.");return;}
+      await send(env,chatId,"✅ Вход на сайт WORLD TG SHOP подтверждён. Вернитесь в браузер, профиль откроется автоматически.",homeMarkup());
+      return;
+    }
     if(command==="/start"&&/^site_[a-f0-9]{24}$/i.test(startArg)){
       const codeHash=siteHex(await siteSha(startArg.slice(5).toLowerCase()));
       const linked=await env.DB.prepare("UPDATE telegram_bot_link_tokens SET used_at=CURRENT_TIMESTAMP WHERE token_hash=? AND telegram_id=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP RETURNING telegram_id").bind(codeHash,id).first();
@@ -330,6 +337,30 @@ async function siteApi(request,env){
  if(path==="/api/products"&&request.method==="GET"){const q=await env.DB.prepare("SELECT p.id,p.title,p.description,p.price,p.price_from,p.max_price,p.category,p.subcategory,p.product_type,(p.image_data IS NOT NULL) AS has_image,COALESCE(u.display_name,u.username,'Продавец') AS seller_name FROM products p JOIN users u ON u.telegram_id=p.seller_id WHERE p.status='active' ORDER BY p.created_at DESC LIMIT 200").all();return reply(q.results||[]);}
  const seg=path.split("/");if(seg.length===5&&seg[1]==="api"&&seg[2]==="products"&&seg[4]==="image"&&Number.isSafeInteger(Number(seg[3]))&&request.method==="GET"){const p=await env.DB.prepare("SELECT image_data,image_mime FROM products WHERE id=? AND status='active'").bind(Number(seg[3])).first();if(!p?.image_data||!["image/jpeg","image/png","image/webp"].includes(p.image_mime))return new Response("Not found",{status:404});return new Response(Uint8Array.from(atob(p.image_data),c=>c.charCodeAt(0)),{headers:{"content-type":p.image_mime,"cache-control":"public, max-age=3600"}});}
  if(path==="/api/auth/config"&&request.method==="GET")return reply({googleClientId:String(env.GOOGLE_CLIENT_ID||"").trim(),googleConfigured:Boolean(String(env.GOOGLE_CLIENT_ID||"").trim()),telegramConfigured:Boolean(env.BOT_TOKEN),turnstileServerVerification:Boolean(env.TURNSTILE_SECRET_KEY)});
+ if(path==="/api/auth/telegram/start"&&request.method==="POST"){
+  const token=siteHex(crypto.getRandomValues(new Uint8Array(12)));
+  const tokenHash=siteHex(await siteSha(token));
+  await env.DB.prepare("DELETE FROM web_login_tokens WHERE expires_at<=CURRENT_TIMESTAMP OR used_at IS NOT NULL").run();
+  await env.DB.prepare("INSERT INTO web_login_tokens(token_hash,expires_at) VALUES(?,datetime('now','+10 minutes'))").bind(tokenHash).run();
+  return reply({success:true,token,botUrl:"https://t.me/World_tg_shop_bot?start=web_"+token,expiresInSeconds:600});
+ }
+ if(path==="/api/auth/telegram/status"&&request.method==="GET"){
+  const token=String(url.searchParams.get("token")||"").toLowerCase();
+  if(!/^[a-f0-9]{24}$/.test(token))return reply({error:"Некорректная ссылка входа."},400);
+  const tokenHash=siteHex(await siteSha(token));
+  const pending=await env.DB.prepare("SELECT confirmed_at,used_at FROM web_login_tokens WHERE token_hash=? AND expires_at>CURRENT_TIMESTAMP").bind(tokenHash).first();
+  if(!pending||pending.used_at)return reply({error:"Ссылка входа истекла или уже использована. Создай новую."},410);
+  if(!pending.confirmed_at)return reply({pending:true},202);
+  const consumed=await env.DB.prepare("UPDATE web_login_tokens SET used_at=CURRENT_TIMESTAMP WHERE token_hash=? AND used_at IS NULL AND confirmed_at IS NOT NULL AND expires_at>CURRENT_TIMESTAMP RETURNING telegram_id").bind(tokenHash).first();
+  if(!consumed?.telegram_id)return reply({error:"Ссылка уже использована. Создай новую."},410);
+  const account=await env.DB.prepare("SELECT telegram_id,username,role,balance,seller_balance,is_banned,banned_until,banned_reason,display_name,avatar_url FROM users WHERE telegram_id=?").bind(consumed.telegram_id).first();
+  if(!account)return reply({error:"Профиль Telegram не найден."},404);
+  if(account.is_banned&&(!account.banned_until||Date.parse(account.banned_until)>Date.now()))return reply({error:"Доступ к аккаунту ограничен администрацией.",banned:true},403);
+  const session=siteHex(crypto.getRandomValues(new Uint8Array(32))),digest=siteHex(await siteSha(session));
+  await env.DB.prepare("DELETE FROM web_sessions WHERE expires_at<=CURRENT_TIMESTAMP").run();
+  await env.DB.prepare("INSERT INTO web_sessions(session_hash,telegram_id,expires_at) VALUES(?,?,datetime('now','+30 days'))").bind(digest,account.telegram_id).run();
+  return reply({success:true,user:{telegram_id:account.telegram_id,username:account.username,display_name:account.display_name}},200,{"set-cookie":"wts_session="+session+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"});
+ }
  if(path==="/api/auth/telegram"&&request.method==="POST"){
   if(!env.BOT_TOKEN)return reply({error:"Вход временно недоступен."},503);
   const d=await body(),hash=String(d.hash||"").toLowerCase(),authDate=Number(d.auth_date||0),id=Number(d.id);
