@@ -55,7 +55,7 @@ All payment providers remain disabled. The legacy payment proxy has been removed
 
 ## Legacy sources
 
-`server.js`, `migrate.js`, `database/schema.sql`, `support-service.js` and the old PostgreSQL modules are historical references only. They are not deployed to production and must not be run against D1.
+`server.js`, `migrate.js`, `support-service.js` and `database/schema.sql` are disabled guard files. They contain no production backend and must not be run. Production runs on Cloudflare Workers + D1.
 
 
 ## Auxiliary and staging Workers
