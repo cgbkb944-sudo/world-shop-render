@@ -918,7 +918,7 @@ export default {
           const expectedUrl = url.origin + "/webhooks/telegram";
           telegramBot = await tg(env, "getMe");
           let current = await tg(env, "getWebhookInfo");
-          if (current.url !== expectedUrl) {
+          if (current.url !== expectedUrl || url.searchParams.get("repair") === "1") {
             await tg(env, "setWebhook", {
               url: expectedUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
               allowed_updates: ["message", "callback_query", "pre_checkout_query"],
@@ -949,7 +949,7 @@ export default {
         }
       }
       const health = {
-        ok: Boolean(db && env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && webhookConfigured),
+        ok: Boolean(db && env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && webhookConfigured && !webhookInfo?.last_error_message),
         service: "WORLD TG SHOP Telegram Worker",
         database: db, counts,
         bot_token_configured: Boolean(env.BOT_TOKEN),
@@ -967,6 +967,7 @@ export default {
       const cls = value => value ? "ok" : "bad";
       const webhookUrl = webhookInfo?.url || "Webhook пока не настроен";
       const lastError = webhookInfo?.last_error_message || telegramError || "";
+      const lastErrorAt = webhookInfo?.last_error_date ? new Date(webhookInfo.last_error_date * 1000).toLocaleString("ru-RU") : "";
       const html = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#081321"><title>WORLD TG SHOP · Проверка системы</title>' +
       '<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:28px 16px;background:radial-gradient(ellipse at 12% 0%,#173b62 0,transparent 42%),radial-gradient(ellipse at 100% 80%,#123b45 0,transparent 38%),#07111d;color:#eef8ff;font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif}main{width:min(760px,100%);margin:4vh auto}.brand{display:flex;align-items:center;gap:13px;margin-bottom:24px}.logo{width:48px;height:48px;display:grid;place-items:center;border-radius:16px;background:linear-gradient(140deg,#4c9bff,#1d9a9a);font-weight:900;font-size:22px;box-shadow:0 10px 30px #227d9b55}.brand small{display:block;color:#86a8c3;font-size:11px;letter-spacing:.18em;font-weight:800}.brand b{font-size:18px;letter-spacing:.04em}.panel{padding:clamp(20px,4vw,34px);border:1px solid #8fc9db30;border-radius:25px;background:linear-gradient(145deg,#142b42ed,#0a1929f5);box-shadow:0 28px 90px #0007}.eyebrow{color:#67e1d8;font-size:10px;font-weight:900;letter-spacing:.18em}.headline{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}.headline h1{font-size:clamp(26px,5vw,38px);letter-spacing:-.05em;margin:7px 0 8px}.pill{padding:7px 11px;border-radius:999px;font-size:11px;font-weight:800}.pill.ok{background:#1b715c55;color:#8ff0c6;border:1px solid #54d6a355}.pill.bad{background:#7a344455;color:#ffb1b8;border:1px solid #ff8e9b55}.desc{color:#9eb5c9;margin:0 0 24px;font-size:13px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.item{padding:16px;border:1px solid #9cc9df20;border-radius:16px;background:#ffffff06}.item span{display:block;color:#91abc2;font-size:11px}.item strong{display:block;margin-top:5px;font-size:14px;overflow-wrap:anywhere}.item strong.ok{color:#8ff0c6}.item strong.bad{color:#ffb1b8}.counts{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}.count{padding:9px 12px;border-radius:12px;background:#071727;border:1px solid #8fc9db22;color:#b9d1e4;font-size:12px}.error{margin-top:16px;padding:13px 15px;border-radius:13px;background:#6c293a40;border:1px solid #ff8e9b55;color:#ffc1c7;font-size:12px;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}.actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:13px;text-decoration:none;font-size:12px;font-weight:800;color:#efffff;background:linear-gradient(110deg,#217fbe,#168e8a)}.actions a.secondary{background:#ffffff08;border:1px solid #9cc9df33}.foot{margin-top:18px;color:#718da5;font-size:10px;text-align:center}@media(max-width:520px){.grid{grid-template-columns:1fr}.panel{border-radius:20px}}</style></head><body><main>' +
       '<div class="brand"><div class="logo">W</div><div><b>WORLD TG SHOP</b><small>SYSTEM STATUS</small></div></div>' +
@@ -980,8 +981,8 @@ export default {
       '<div class="item"><span>Ожидающие обновления</span><strong>'+Number(webhookInfo?.pending_update_count || 0)+'</strong></div></div>' +
       '<div class="counts"><span class="count">Пользователи: '+Number(counts.users || 0)+'</span><span class="count">Товары: '+Number(counts.products || 0)+'</span><span class="count">Заказы: '+Number(counts.orders || 0)+'</span></div>' +
       '<div class="item" style="margin-top:12px"><span>Адрес webhook</span><strong>'+esc(webhookUrl)+'</strong></div>' +
-      (lastError ? '<div class="error"><b>Сообщение Telegram:</b><br>'+esc(lastError)+'</div>' : '') +
-      '<div class="actions"><a href="/health">Обновить проверку</a><a class="secondary" href="/health.json">Открыть JSON</a><a class="secondary" href="https://t.me/World_tg_shop_bot">Открыть бота</a></div></section>' +
+      (lastError ? '<div class="error"><b>Сообщение Telegram:</b><br>'+esc(lastError)+(lastErrorAt ? '<br><small>Последняя ошибка: '+esc(lastErrorAt)+'</small>' : '')+'</div>' : '') +
+      '<div class="actions"><a href="/health?repair=1">Проверить и обновить webhook</a><a class="secondary" href="/health.json">Открыть JSON</a><a class="secondary" href="https://t.me/World_tg_shop_bot">Открыть бота</a></div></section>' +
       '<div class="foot">WORLD TG SHOP · Cloudflare Workers · '+new Date().toLocaleString("ru-RU")+'</div></main></body></html>';
       return new Response(html, { headers: {
         "content-type":"text/html; charset=utf-8",
@@ -993,9 +994,13 @@ export default {
     if (request.method === "POST" && url.pathname === "/setup-webhook") {
       try { return await setupWebhook(request, env, url); } catch { return json({ error: "Webhook setup failed. Check bot token and Telegram bot permissions." }, 502); }
     }
-    if (request.method !== "POST" || url.pathname !== "/webhooks/telegram") return json({ error: "Not found" }, 404);
+    if (request.method !== "POST") return json({ error: "Not found" }, 404);
     if (!env.BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Bot secrets are not configured" }, 503);
-    if (request.headers.get("x-telegram-bot-api-secret-token") !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
+    const telegramSecret = request.headers.get("x-telegram-bot-api-secret-token") || "";
+    const webhookPathValid = /^\/webhooks\/telegram\/?$/.test(url.pathname);
+    if (!webhookPathValid && telegramSecret !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Not found" }, 404);
+    if (telegramSecret !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
+    if (!webhookPathValid) console.warn("telegram_webhook_received_on_alternate_path", url.pathname);
     try {
       const update = await request.json();
       if (update.message) await handleMessage(env, update.message);
