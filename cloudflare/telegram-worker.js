@@ -949,7 +949,7 @@ export default {
         }
       }
       const health = {
-        ok: Boolean(db && env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && webhookConfigured && !webhookInfo?.last_error_message),
+        ok: Boolean(db && env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && webhookConfigured),
         service: "WORLD TG SHOP Telegram Worker",
         database: db, counts,
         bot_token_configured: Boolean(env.BOT_TOKEN),
