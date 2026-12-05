@@ -959,10 +959,10 @@ export default {
             },
             body: "{}"
           }));
-          webhookRouteProbe = { ok: probeResponse.status === 200, status: probeResponse.status, error: null };
-          await probeResponse.body?.cancel();
+          const probeBody = await probeResponse.text();
+          webhookRouteProbe = { ok: probeResponse.status === 200, status: probeResponse.status, error: null, body: probeBody.slice(0, 240) };
         } catch (error) {
-          webhookRouteProbe = { ok: false, status: null, error: String(error?.message || error) };
+          webhookRouteProbe = { ok: false, status: null, error: String(error?.message || error), body: null };
         }
       }
       const health = {
