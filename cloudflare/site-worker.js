@@ -26,7 +26,8 @@ export default {
     headers.set("x-forwarded-host", url.host);
     const init = { method: request.method, headers, redirect: "manual" };
     if (request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
-    return secure(await fetch(new Request(target, init)));
+    if (!env.BACKEND?.fetch) return secure(new Response(JSON.stringify({error:"Cloudflare backend binding BACKEND is not configured"}), {status:503,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}}));
+    return secure(await env.BACKEND.fetch(new Request(target, init)));
   }
   if (url.pathname === "/payment/success" || url.pathname === "/payment/failed") {
    const success = url.pathname === "/payment/success";
