@@ -65,3 +65,6 @@ All payment providers remain disabled. The legacy payment proxy has been removed
 - `world-tg-about` — static informational page.
 
 These are Cloudflare Workers, not external hosting services. Keep staging separate from production traffic.
+
+
+The D1 migration `migrations/20261205_telegram_bot_link_tokens.sql` adds the short-lived, one-time website-to-bot link token table. It has already been applied to the production D1 database.
