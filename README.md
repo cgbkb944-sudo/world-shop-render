@@ -17,7 +17,7 @@ The website and Mini App proxy API requests to the bot Worker. They all use the 
 
 ## Source and deployment
 
-The `cloudflare/` folder contains snapshots of the deployed Worker sources. Changes must be tested and deployed to the matching Cloudflare Worker. GitHub Actions performs syntax checks; it does not deploy to another hosting platform.
+The `cloudflare/` folder contains snapshots of the deployed Worker sources, including auxiliary and staging Workers. Changes must be tested and deployed to the matching Cloudflare Worker. GitHub Actions performs syntax checks; it does not deploy to another hosting platform.
 
 Read [Cloudflare production setup](cloudflare/README.md) and [security/deployment notes](SECURITY_AND_DEPLOYMENT.md).
 
