@@ -6,6 +6,6 @@
   "description": "WORLD TG SHOP production Worker source snapshots",
   "scripts": {
     "start": "node -e \"console.error('WORLD TG SHOP production runs on Cloudflare Workers. Do not start the legacy Express server.'); process.exit(1)\"",
-    "check": "node --check cloudflare/telegram-worker.js && node --check cloudflare/site-worker.js && node --check cloudflare/miniapp-worker.js && node --check cloudflare/sellers-worker.js && node --check cloudflare/payment-hooks-disabled.js"
+    "check": "node --check cloudflare/telegram-worker.js && node --check cloudflare/site-worker.js && node --check cloudflare/miniapp-worker.js && node --check cloudflare/sellers-worker.js && node --check cloudflare/payment-hooks-disabled.js && node --check cloudflare/api-worker.js && node --check cloudflare/about-worker.js && node --check cloudflare/staging-api-worker.js"
   }
 }
