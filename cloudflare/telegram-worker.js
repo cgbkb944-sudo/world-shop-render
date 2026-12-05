@@ -557,8 +557,8 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
  }
 
  if(path==="/health/payments"&&request.method==="GET"){
-  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN),xrocket=Boolean(env.XROCKET_API_TOKEN&&env.XROCKET_WEBHOOK_SECRET);
-  return reply({ready:rolly||cryptoPay||xrocket,providers:{cryptobot:cryptoPay,rollapay:rolly,sbp:rolly,crypto:rolly,xrocket,ton:false,telegram_stars:false},missing:{rollypay_api_key:!env.ROLLYPAY_API_KEY,rollypay_signing_secret:!env.ROLLYPAY_SIGNING_SECRET,cryptopay_api_token:!env.CRYPTOPAY_API_TOKEN,xrocket_api_token:!env.XROCKET_API_TOKEN,xrocket_webhook_secret:!env.XROCKET_WEBHOOK_SECRET},message:"Состояние зависит от наличия секретов платёжных систем."});
+  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN);
+  return reply({ready:rolly||cryptoPay,providers:{cryptobot:cryptoPay,rollapay:rolly,sbp:rolly,crypto:rolly,xrocket:false,ton:false,telegram_stars:false},webhooks:{rollypay:"/webhooks/rollypay",cryptobot:"/webhooks/cryptobot",xrocket:"/webhooks/xrocket"},missing:{rollypay_api_key:!env.ROLLYPAY_API_KEY,rollypay_signing_secret:!env.ROLLYPAY_SIGNING_SECRET,cryptopay_api_token:!env.CRYPTOPAY_API_TOKEN,xrocket_invoice_creation:"not_implemented",xrocket_webhook_secret:!env.XROCKET_WEBHOOK_SECRET},message:"Crypto Pay и RollyPay доступны после настройки секретов. xRocket, TON и Telegram Stars остаются отключены."});
  }
  if(path==="/api/promos"&&request.method==="GET"){
   if(!user||!["owner","admin","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
@@ -1061,7 +1061,7 @@ async function paymentProviderWebhook(request,env,provider){
    if(event.type!=="invoice"||event.data?.event!=="payment_status_changed"||event.data?.payment?.status!=="paid"||!event.data?.payment?.finalizedAt)return json({ok:true,ignored:true});
    const invoice=event.data.invoice||{};
    const internalId=String(invoice.clientInvoiceId||"").replace(/^wts_/,"");
-   const result=await applyProviderPayment(env,"xrocket",String(invoice.id||""),invoice.priceAmount,invoice.priceCurrency,"paid",event,internalId);
+   const result=await applyProviderPayment(env,"xrocket",String(invoice.id||""),paid.payAmount,paid.payCurrency,"paid",event,internalId);
    if(!result.found)return json({ok:false,error:"payment_not_found"},404);
    if(result.mismatch)return json({ok:false,error:"amount_or_currency_mismatch"},409);
    return json({ok:true,credited:Boolean(result.credited),duplicate:Boolean(result.duplicate)});
