@@ -332,7 +332,6 @@ async function siteApi(request,env){
  if(path==="/api/auth/config"&&request.method==="GET")return reply({googleClientId:String(env.GOOGLE_CLIENT_ID||"").trim(),googleConfigured:Boolean(String(env.GOOGLE_CLIENT_ID||"").trim()),telegramConfigured:Boolean(env.BOT_TOKEN),turnstileServerVerification:Boolean(env.TURNSTILE_SECRET_KEY)});
  if(path==="/api/auth/telegram"&&request.method==="POST"){
   if(!env.BOT_TOKEN)return reply({error:"Вход временно недоступен."},503);
-  const captcha=await verifyWebsiteTurnstile(request,env);if(!captcha.ok)return reply({error:"Проверка Cloudflare Turnstile не пройдена. Обновите проверку и попробуйте снова."},403);
   const d=await body(),hash=String(d.hash||"").toLowerCase(),authDate=Number(d.auth_date||0),id=Number(d.id);
   if(!Number.isSafeInteger(id)||id<=0||!/^[a-f0-9]{64}$/.test(hash)||!Number.isSafeInteger(authDate)||authDate<=0||Date.now()/1000-authDate>86400||authDate>Date.now()/1000+60)return reply({error:"Данные входа устарели. Повторите вход через Telegram."},401);
   const check=Object.keys(d).filter(k=>k!=="hash"&&d[k]!==undefined&&d[k]!==null).sort().map(k=>k+"="+String(d[k])).join(String.fromCharCode(10));
