@@ -1,6 +1,11 @@
 export default {
   async fetch(request, env) {
     const url=new URL(request.url),path=url.pathname;
+    if(path==="/__probe"&&request.method==="GET"){
+      const response=await env.BACKEND.fetch(new Request("https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram",{method:"POST",headers:{"content-type":"application/json"},body:"{}"}));
+      const body=await response.text();
+      return Response.json({status:response.status,body},{headers:{"cache-control":"no-store"}});
+    }
     if(path==="/health"&&(request.method==="GET"||request.method==="HEAD")){
       const body=JSON.stringify({ok:true,service:"WORLD TG SHOP payment gateway",mode:"disabled",providers:{sbp:false,cryptobot:false,rollypay:false,xrocket:false,ton:false,telegram_stars:false}});
       return new Response(request.method==="HEAD"?null:body,{status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
