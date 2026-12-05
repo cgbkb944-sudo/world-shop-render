@@ -1,55 +1,89 @@
-# WORLD TG SHOP — безопасный запуск v2
+# WORLD TG SHOP — Cloudflare security and deployment
 
-## Важно перед запуском
-В прежнем `server.js` были опубликованы секреты платёжных интеграций. Считайте их скомпрометированными: немедленно отзовите/перевыпустите токен Crypto Pay и ключ RollyPay в кабинетах провайдеров. Не переносите старые значения в новый `.env` и не отправляйте их в чат.
+## Production architecture
 
-## Новая база данных
-1. Создайте отдельную пустую PostgreSQL-базу.
-2. Сделайте резервную копию старой базы, если она существует.
-3. Выполните `psql "$DATABASE_URL" -f database/schema.sql`.
-4. Не удаляйте старую базу, пока не сверены пользователи, товары и финансовые остатки.
-5. Новая схема намеренно не создаёт тестовых ключей, товаров или балансов.
+Production runs on Cloudflare Workers + D1 only.
 
-## Переменные окружения
-Скопируйте `.env.example` в `.env` на сервере (не в Git), заполните DATABASE_URL, BOT_TOKEN, OWNER_TELEGRAM_ID и APP_ORIGIN. Установите секреты только в панели хостинга или secret manager.
+- `world-tg-bot` is the central API and Telegram webhook.
+- `world-tg-site` serves the website and proxies same-origin API requests to the bot Worker.
+- `world-tg-miniapp` serves the Telegram Mini App and proxies API requests to the same bot Worker.
+- `world-shop-sellers` writes seller applications directly into the shared D1 database.
+- `world-shop-payment-hooks` has payment providers disabled and forwards only Telegram webhook requests to the bot Worker.
 
-## Telegram Mini App
-Backend обязан валидировать Telegram WebApp initData на каждом API-запросе. Не доверяйте telegram_id, admin_id, seller_id или роли, присланным браузером. Для локальной разработки вне Telegram авторизация намеренно не должна обходиться фиктивным пользователем.
+Database: `world-shop-db-migration`. The current D1 database is the source of truth. No new PostgreSQL database is required.
 
-## Платежи
-Не включайте автоматическое зачисление денег, пока для конкретного провайдера не реализованы и не проверены: подпись webhook по официальной документации, проверка суммы/валюты/идентификатора платежа, защита от повторной обработки и атомарная запись в БД. Нельзя считать клиентский redirect подтверждением оплаты.
-TON/USDT перевод без проверяемого chain-indexer — только `manual_review`; QR-код и комментарий сами по себе не доказывают оплату.
+## Worker bindings
 
-## Релиз
-1. Установите зависимости: `npm ci` (после добавления lock-файла) или `npm install`.
-2. Проверьте `npm start` и `GET /health`.
-3. Протестируйте Telegram auth, роли, блокировки, создание товара, покупку и каждый webhook на тестовых учётных данных.
-4. Настройте HTTPS, ограничение запросов, резервное копирование PostgreSQL и мониторинг.
-5. Откройте PR из ветки `security-hardening-v2`; не сливайте в main до проверки.
+### world-tg-bot
 
-## Ограничение текущего этапа
-Схема БД и безопасные требования к развёртыванию подготовлены. Платёжные адаптеры нельзя безопасно активировать без актуальных спецификаций Crypto Pay/RollyPay и тестовых реквизитов; не включайте зачисление по неподписанным webhook.
+Existing production bindings:
+- `BOT_TOKEN` — Secret.
+- `TELEGRAM_WEBHOOK_SECRET` — Secret.
+- `DB` — D1 binding to `world-shop-db-migration`.
 
+Required to enable optional website authentication protections:
+- `GOOGLE_CLIENT_ID` — plain-text Worker variable containing the public Google OAuth client ID.
+- `TURNSTILE_SECRET_KEY` — Secret used for server-side Turnstile validation.
 
-## Payment integrations
+### world-shop-sellers
 
-Configure these values in Render Environment (never commit real credentials):
-- \`CRYPTO_PAY_API_TOKEN\`: Crypto Pay app token. The shop creates invoices priced in RUB; Crypto Pay calculates the live crypto amount and accepts TON or USDT.
-- \`CRYPTO_PAY_WEBHOOK_SECRET\`: generate a long random string for the private webhook URL path. Set the Crypto Pay webhook URL to \`https://YOUR_DOMAIN/webhooks/cryptobot/THAT_SECRET\`. The request signature is verified with the Crypto Pay API token.
-- \`ROLLYPAY_API_KEY\` and \`ROLLYPAY_WEBHOOK_SECRET\`: RollyPay cashier API key and webhook signing secret. Set the cashier callback URL to \`https://YOUR_DOMAIN/webhooks/rollypay\`.
-- \`TON_WALLET_ADDRESS\`: public store wallet for native TON and official USDT Jetton on TON.
-- \`TONCENTER_API_KEY\`: recommended TON Center API v3 key to avoid public API rate limits.
-- \`APP_ORIGIN\`: public Mini App origin used for payment return redirects.
+- `DB` — same D1 database as the bot Worker.
 
-The user enters a RUB amount. Crypto Pay creates a RUB fiat invoice and calculates the accepted crypto amount on its checkout page. RollyPay receives the RUB amount and supplies its payment page for SBP or card. Direct TON / USDT payments are quoted from the current valid Crypto Pay asset-to-RUB rate, and the invoice expires after 20 minutes.
+Do not copy secret values into GitHub, source files, screenshots or chat messages. Add secrets directly in Cloudflare Dashboard → Workers & Pages → Worker → Settings → Variables and Secrets.
 
-For direct transfers, the server assigns a unique exact amount (smallest-unit suffix) to each invoice, so a shared wallet address can identify simultaneous payments without depending on a comment/memo. TON deposits are monitored through TON Center API v3. The server checks the recipient, amount, official USDT master contract, successful transaction and masterchain inclusion before crediting the user. Repeated webhook deliveries and repeated chain scans cannot credit the same payment twice.
+## Website authentication
 
-Before enabling production deposits, deploy the new empty PostgreSQL schema on a separate staging database, configure all provider webhooks, test Crypto Pay and RollyPay sandbox flows, and send small test TON and official USDT deposits. The old database must remain untouched until staging tests pass.
+### Telegram
 
+1. The Telegram Login Widget signs the user data.
+2. The bot Worker checks the Telegram HMAC signature with `BOT_TOKEN` and rejects stale or malformed data.
+3. A successful login creates a random 30-day HttpOnly, Secure, SameSite=Lax session cookie.
+4. Only the SHA-256 digest of the session token is stored in D1.
+5. The site Worker forwards API requests and preserves the session cookie.
 
-## Roles and owner console
+In @BotFather, configure the exact website hostname for `@World_tg_shop_bot` with `/setdomain`. For the default Workers URL, the hostname is `world-tg-site.worldtgshop.workers.dev`. Use the actual custom hostname instead when the site uses one.
 
-The configured owner Telegram ID is `8127900151`. Set `OWNER_TELEGRAM_ID=8127900151` in Render Environment before deploying. Owner access is assigned only after Telegram Mini App initData is validated by the server; a browser-supplied role or ID is never trusted.
+### Google
 
-The owner console provides service totals, seller list and seller details (products, sales/orders and transaction ledger), role assignment, balance adjustment and account bans. The owner can generate one-time activation codes for `admin`, `support` and `seller` roles. Codes are stored as SHA-256 hashes and can be used once. Admin and seller accounts can publish products; only the owner can access owner statistics, change roles, adjust balances or ban accounts.
+Google login is linked to an existing Telegram profile so that both methods reach the same shop account. First log in with Telegram, then link Google from the profile.
+
+Set `GOOGLE_CLIENT_ID` as a plain-text variable on `world-tg-bot`. Until this is configured, the API correctly reports Google login as unavailable.
+
+### Turnstile
+
+The website displays the Cloudflare Turnstile widget. The bot Worker now performs server-side token verification when `TURNSTILE_SECRET_KEY` is present.
+
+Add the secret paired with the site's public Turnstile key to `world-tg-bot`. Until the secret is added, the server-side verification flag remains off; never assume a browser-only challenge is equivalent to server-side verification.
+
+## Seller onboarding
+
+1. A Telegram user sends `/apply` or taps “Стать продавцом”.
+2. The bot issues a random one-time code with a 30-minute expiry.
+3. The seller Worker hashes and validates the code, checks the Telegram username, consumes the code once and stores the application in D1.
+4. The owner reviews applications with `/sellerapps`, `/sellerapprove ID` and `/sellerreject ID`.
+5. Approval creates a one-time seller activation key and sends it to the applicant in Telegram.
+
+## Payments
+
+All payment providers remain disabled. Payment create/manual-transfer APIs return disabled responses, and the legacy provider webhook proxy has been removed. The payment gateway returns HTTP 503 for provider callbacks. No deposit or purchase should be treated as paid based on a client redirect.
+
+Do not add provider secrets or activate callbacks until the owner explicitly requests it and the exact provider integration is tested.
+
+## GitHub checks
+
+GitHub Actions runs syntax validation on the production Worker source snapshots. It does not deploy Workers. Production deployment is performed against the corresponding Cloudflare Worker and verified by reading its deployed version and settings.
+
+## Legacy PostgreSQL files
+
+The following files are retained only as historical reference:
+- `server.js`
+- `migrate.js`
+- `database/schema.sql`
+- `support-service.js`
+- legacy PostgreSQL modules and environment examples.
+
+Do not run `npm start`, `migrate.js` or PostgreSQL migrations in production. The legacy local-server entry point is disabled. Never run PostgreSQL SQL against D1.
+
+## Data preservation
+
+Deployments must preserve the existing `world-shop-db-migration` database. Do not drop tables, reset balances, re-seed products or delete seller applications without explicit owner approval. Before any future schema migration, take a D1 backup and use additive, reversible changes where possible.
