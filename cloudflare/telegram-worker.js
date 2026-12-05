@@ -904,42 +904,91 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) { try { return await siteApi(request, env); } catch (e) { console.error("site_api_error", String(e?.message || e)); return json({error:"Ошибка базы данных. Попробуйте позже."}, 500); } }
-    if (request.method === "GET" && url.pathname === "/health") {
+    if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/health.json")) {
       let db = false, counts = {};
       try {
         const r = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) AS users,(SELECT COUNT(*) FROM products) AS products,(SELECT COUNT(*) FROM orders) AS orders").first();
         counts = r || {}; db = true;
-      } catch {}
+      } catch (error) {
+        console.error("health_database_check_failed", String(error?.message || error));
+      }
       let webhookConfigured = false, webhookInfo = null, telegramBot = null, telegramError = null;
       if (env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET) {
         try {
           const expectedUrl = url.origin + "/webhooks/telegram";
           telegramBot = await tg(env, "getMe");
-          const current = await tg(env, "getWebhookInfo");
-          webhookInfo = { url: current.url || "", pending_update_count: current.pending_update_count || 0, last_error_date: current.last_error_date || null, last_error_message: current.last_error_message || null };
+          let current = await tg(env, "getWebhookInfo");
           if (current.url !== expectedUrl) {
             await tg(env, "setWebhook", {
               url: expectedUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
               allowed_updates: ["message", "callback_query", "pre_checkout_query"],
               drop_pending_updates: false
             });
-            await tg(env, "setMyCommands", { commands: [
-              { command: "start", description: "Главное меню WORLD TG SHOP" },
-              { command: "shop", description: "Открыть магазин" },
-              { command: "profile", description: "Профиль и оба баланса" },
-              { command: "balance", description: "Проверить баланс" },
-              { command: "orders", description: "Мои заказы" },
-              { command: "help", description: "Помощь" },
-              { command: "support", description: "Поддержка" }, { command: "apply", description: "Заявка продавца" }
-            ] });
+            current = await tg(env, "getWebhookInfo");
           }
-          webhookConfigured = true;
+          await tg(env, "setMyCommands", { commands: [
+            { command: "start", description: "Главное меню WORLD TG SHOP" },
+            { command: "shop", description: "Открыть магазин" },
+            { command: "profile", description: "Профиль и оба баланса" },
+            { command: "balance", description: "Проверить баланс" },
+            { command: "orders", description: "Мои заказы" },
+            { command: "help", description: "Помощь" },
+            { command: "support", description: "Поддержка" },
+            { command: "apply", description: "Заявка продавца" }
+          ] });
+          webhookInfo = {
+            url: current.url || "",
+            pending_update_count: current.pending_update_count || 0,
+            last_error_date: current.last_error_date || null,
+            last_error_message: current.last_error_message || null
+          };
+          webhookConfigured = current.url === expectedUrl;
         } catch (error) {
           telegramError = String(error?.message || error);
-          console.error("webhook_auto_setup_failed", telegramError);
+          console.error("webhook_health_check_failed", telegramError);
         }
       }
-      return json({ ok: true, service: "WORLD TG SHOP Telegram Worker", database: db, counts, bot_token_configured: Boolean(env.BOT_TOKEN), webhook_secret_configured: Boolean(env.TELEGRAM_WEBHOOK_SECRET), webhook_configured: webhookConfigured, telegram_bot: telegramBot?.username || null, webhook_info: webhookInfo, telegram_error: telegramError });
+      const health = {
+        ok: Boolean(db && env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && webhookConfigured),
+        service: "WORLD TG SHOP Telegram Worker",
+        database: db, counts,
+        bot_token_configured: Boolean(env.BOT_TOKEN),
+        webhook_secret_configured: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
+        webhook_configured: webhookConfigured,
+        telegram_bot: telegramBot?.username || null,
+        webhook_info: webhookInfo,
+        telegram_error: telegramError
+      };
+      if (url.pathname === "/health.json" || url.searchParams.get("format") === "json") return json(health);
+      const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
+        "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+      }[ch]));
+      const state = value => value ? "Работает" : "Требует проверки";
+      const cls = value => value ? "ok" : "bad";
+      const webhookUrl = webhookInfo?.url || "Webhook пока не настроен";
+      const lastError = webhookInfo?.last_error_message || telegramError || "";
+      const html = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#081321"><title>WORLD TG SHOP · Проверка системы</title>' +
+      '<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:28px 16px;background:radial-gradient(ellipse at 12% 0%,#173b62 0,transparent 42%),radial-gradient(ellipse at 100% 80%,#123b45 0,transparent 38%),#07111d;color:#eef8ff;font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif}main{width:min(760px,100%);margin:4vh auto}.brand{display:flex;align-items:center;gap:13px;margin-bottom:24px}.logo{width:48px;height:48px;display:grid;place-items:center;border-radius:16px;background:linear-gradient(140deg,#4c9bff,#1d9a9a);font-weight:900;font-size:22px;box-shadow:0 10px 30px #227d9b55}.brand small{display:block;color:#86a8c3;font-size:11px;letter-spacing:.18em;font-weight:800}.brand b{font-size:18px;letter-spacing:.04em}.panel{padding:clamp(20px,4vw,34px);border:1px solid #8fc9db30;border-radius:25px;background:linear-gradient(145deg,#142b42ed,#0a1929f5);box-shadow:0 28px 90px #0007}.eyebrow{color:#67e1d8;font-size:10px;font-weight:900;letter-spacing:.18em}.headline{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}.headline h1{font-size:clamp(26px,5vw,38px);letter-spacing:-.05em;margin:7px 0 8px}.pill{padding:7px 11px;border-radius:999px;font-size:11px;font-weight:800}.pill.ok{background:#1b715c55;color:#8ff0c6;border:1px solid #54d6a355}.pill.bad{background:#7a344455;color:#ffb1b8;border:1px solid #ff8e9b55}.desc{color:#9eb5c9;margin:0 0 24px;font-size:13px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.item{padding:16px;border:1px solid #9cc9df20;border-radius:16px;background:#ffffff06}.item span{display:block;color:#91abc2;font-size:11px}.item strong{display:block;margin-top:5px;font-size:14px;overflow-wrap:anywhere}.item strong.ok{color:#8ff0c6}.item strong.bad{color:#ffb1b8}.counts{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}.count{padding:9px 12px;border-radius:12px;background:#071727;border:1px solid #8fc9db22;color:#b9d1e4;font-size:12px}.error{margin-top:16px;padding:13px 15px;border-radius:13px;background:#6c293a40;border:1px solid #ff8e9b55;color:#ffc1c7;font-size:12px;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}.actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:13px;text-decoration:none;font-size:12px;font-weight:800;color:#efffff;background:linear-gradient(110deg,#217fbe,#168e8a)}.actions a.secondary{background:#ffffff08;border:1px solid #9cc9df33}.foot{margin-top:18px;color:#718da5;font-size:10px;text-align:center}@media(max-width:520px){.grid{grid-template-columns:1fr}.panel{border-radius:20px}}</style></head><body><main>' +
+      '<div class="brand"><div class="logo">W</div><div><b>WORLD TG SHOP</b><small>SYSTEM STATUS</small></div></div>' +
+      '<section class="panel"><div class="eyebrow">ПРОВЕРКА CLOUDFLARE WORKER</div><div class="headline"><h1>Состояние системы</h1><span class="pill '+cls(health.ok)+'">'+(health.ok ? "Система отвечает" : "Нужна проверка")+'</span></div>' +
+      '<p class="desc">Диагностика бота, подключения базы данных и Telegram webhook. Секретные ключи здесь не отображаются.</p><div class="grid">' +
+      '<div class="item"><span>База данных D1</span><strong class="'+cls(db)+'">'+state(db)+'</strong></div>' +
+      '<div class="item"><span>Токен Telegram-бота</span><strong class="'+cls(Boolean(env.BOT_TOKEN))+'">'+state(Boolean(env.BOT_TOKEN))+'</strong></div>' +
+      '<div class="item"><span>Секрет webhook</span><strong class="'+cls(Boolean(env.TELEGRAM_WEBHOOK_SECRET))+'">'+state(Boolean(env.TELEGRAM_WEBHOOK_SECRET))+'</strong></div>' +
+      '<div class="item"><span>Webhook Telegram</span><strong class="'+cls(webhookConfigured)+'">'+state(webhookConfigured)+'</strong></div>' +
+      '<div class="item"><span>Telegram-бот</span><strong>'+esc(telegramBot?.username ? "@"+telegramBot.username : "Не удалось получить имя")+'</strong></div>' +
+      '<div class="item"><span>Ожидающие обновления</span><strong>'+Number(webhookInfo?.pending_update_count || 0)+'</strong></div></div>' +
+      '<div class="counts"><span class="count">Пользователи: '+Number(counts.users || 0)+'</span><span class="count">Товары: '+Number(counts.products || 0)+'</span><span class="count">Заказы: '+Number(counts.orders || 0)+'</span></div>' +
+      '<div class="item" style="margin-top:12px"><span>Адрес webhook</span><strong>'+esc(webhookUrl)+'</strong></div>' +
+      (lastError ? '<div class="error"><b>Сообщение Telegram:</b><br>'+esc(lastError)+'</div>' : '') +
+      '<div class="actions"><a href="/health">Обновить проверку</a><a class="secondary" href="/health.json">Открыть JSON</a><a class="secondary" href="https://t.me/World_tg_shop_bot">Открыть бота</a></div></section>' +
+      '<div class="foot">WORLD TG SHOP · Cloudflare Workers · '+new Date().toLocaleString("ru-RU")+'</div></main></body></html>';
+      return new Response(html, { headers: {
+        "content-type":"text/html; charset=utf-8",
+        "cache-control":"no-store, max-age=0",
+        "x-content-type-options":"nosniff",
+        "referrer-policy":"no-referrer"
+      }});
     }
     if (request.method === "POST" && url.pathname === "/setup-webhook") {
       try { return await setupWebhook(request, env, url); } catch { return json({ error: "Webhook setup failed. Check bot token and Telegram bot permissions." }, 502); }
