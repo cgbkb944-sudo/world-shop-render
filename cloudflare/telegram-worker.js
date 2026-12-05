@@ -205,6 +205,13 @@ async function handleMessage(env, message) {
   if(["/sellerapps","/sellerapprove","/sellerreject"].includes(command)){await handleSellerAdminCommand(env,chatId,id,command,text);return;}
   if (["/start", "/shop", "/help", "/balance", "/profile", "/orders", "/support", "/apply"].includes(command)) {
     if (!(await requireMembership(env, id, chatId))) return;
+    const startArg=command==="/start"?(text.split(/\s+/)[1]||""):"";
+    if(command==="/start"&&/^site_[a-f0-9]{24}$/i.test(startArg)){
+      const codeHash=siteHex(await siteSha(startArg.slice(5).toLowerCase()));
+      const linked=await env.DB.prepare("UPDATE telegram_bot_link_tokens SET used_at=CURRENT_TIMESTAMP WHERE token_hash=? AND telegram_id=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP RETURNING telegram_id").bind(codeHash,id).first();
+      if(!linked){await send(env,chatId,"Ссылка устарела или уже использована. Вернитесь на сайт и создайте новую.");return;}
+      await send(env,chatId,"✅ Telegram успешно подключён к вашему профилю WORLD TG SHOP. Теперь можно получать уведомления о заказах.",homeMarkup());return;
+    }
     if(command==="/apply"||(command==="/start"&&/^apply$/i.test(text.split(/\s+/)[1]||""))){await createSellerApplicationLink(env,id,chatId);return;}
     if (command === "/start" || command === "/shop") {
       const first = String(message.from.first_name || "").slice(0, 60);
@@ -342,6 +349,13 @@ async function siteApi(request,env){
   await env.DB.prepare("INSERT INTO web_sessions(session_hash,telegram_id,expires_at) VALUES(?,?,datetime('now','+30 days'))").bind(digest,id).run();
   return reply({success:true,user:{telegram_id:id,username,display_name:name}},200,{"set-cookie":"wts_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"});
 }
+if(path==="/api/account/link/start"&&request.method==="POST"){
+  if(!user)return reply({error:"Сначала войдите в аккаунт через Telegram."},401);
+  const bytes=crypto.getRandomValues(new Uint8Array(12)),code=[...bytes].map(x=>x.toString(16).padStart(2,"0")).join(""),hash=siteHex(await siteSha(code));
+  await env.DB.prepare("DELETE FROM telegram_bot_link_tokens WHERE expires_at<=CURRENT_TIMESTAMP OR used_at IS NOT NULL").run();
+  await env.DB.prepare("INSERT INTO telegram_bot_link_tokens(token_hash,telegram_id,expires_at) VALUES(?,?,datetime('now','+10 minutes'))").bind(hash,user.telegram_id).run();
+  return reply({success:true,botUrl:"https://t.me/World_tg_shop_bot?start=site_"+code,expiresInMinutes:10});
+}
 if(path==="/api/auth/google"&&request.method==="POST"){
   const d=await body(),credential=String(d.credential||"");
   if(!env.GOOGLE_CLIENT_ID)return reply({error:"Вход через Google ещё не настроен: добавьте GOOGLE_CLIENT_ID в Cloudflare Worker."},503);const captcha=await verifyWebsiteTurnstile(request,env);if(!captcha.ok)return reply({error:"Проверка Cloudflare Turnstile не пройдена. Обновите проверку и попробуйте снова."},403);
@@ -368,7 +382,19 @@ if(path==="/api/auth/google"&&request.method==="POST"){
   await env.DB.prepare("DELETE FROM web_sessions WHERE expires_at<=CURRENT_TIMESTAMP").run();
   await env.DB.prepare("INSERT INTO web_sessions(session_hash,telegram_id,expires_at) VALUES(?,?,datetime('now','+30 days'))").bind(digest,telegramId).run();
   return reply({success:true,user:{telegram_id:account.telegram_id,username:account.username,display_name:account.display_name,google_email:email}},200,{"set-cookie":"wts_session="+token+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"});
-}if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.prepare("DELETE FROM web_sessions WHERE session_hash=?").bind(sessionHash).run();return reply({success:true},200,{"set-cookie":"wts_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"});}
+}if(path==="/api/owner-key/activate"&&request.method==="POST"){
+  if(!user||user.role!=="owner"||Number(user.telegram_id)!==8127900151)return reply({error:"Этот ключ предназначен только владельцу магазина."},403);
+  const expected=String(env.OWNER_ACCESS_KEY_HASH||"").trim().toLowerCase();
+  if(!/^[a-f0-9]{64}$/.test(expected))return reply({error:"Активация ключа владельца не настроена в Cloudflare."},503);
+  const d=await body(),key=String(d.key||"").trim();
+  if(!key||key.length>120)return reply({error:"Проверьте ключ владельца."},400);
+  const actual=siteHex(await siteSha(key));let diff=0;for(let i=0;i<64;i++)diff|=actual.charCodeAt(i)^expected.charCodeAt(i);
+  if(diff!==0)return reply({error:"Неверный ключ владельца."},403);
+  const result=await env.DB.prepare("INSERT INTO owner_key_activations(platform,telegram_id) VALUES('miniapp',?) ON CONFLICT(platform) DO NOTHING").bind(user.telegram_id).run();
+  if(!Number(result?.meta?.changes||0))return reply({error:"Ключ уже активирован в Mini App."},409);
+  return reply({success:true,message:"Ключ владельца активирован в Mini App."});
+}
+if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.prepare("DELETE FROM web_sessions WHERE session_hash=?").bind(sessionHash).run();return reply({success:true},200,{"set-cookie":"wts_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"});}
  if(path==="/api/me"&&request.method==="GET"){if(!user)return reply({error:"Необходимо войти через Telegram."},401);if(user.is_banned&&(!user.banned_until||Date.parse(user.banned_until)>Date.now()))return reply({error:"Ваш аккаунт заблокирован. "+(user.banned_reason||"Обратитесь в поддержку.")},403);return reply({...user,display_name:user.display_name||user.username||"Пользователь"});}
  if(path==="/api/history"&&request.method==="GET"){if(!user)return reply({error:"Необходимо войти."},401);const q=await env.DB.prepare("SELECT amount,type,description,created_at FROM transactions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 100").bind(user.telegram_id).all();return reply(q.results||[]);}
  if(path==="/api/my/activity"&&request.method==="GET"){if(!user)return reply({error:"Необходимо войти."},401);const [a,b,c]=await Promise.all([env.DB.prepare("SELECT o.id,o.amount,o.status,o.created_at,p.title,COALESCE(s.display_name,s.username,'Продавец') AS store_name FROM orders o JOIN products p ON p.id=o.product_id JOIN users s ON s.telegram_id=o.seller_id WHERE o.buyer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.telegram_id).all(),env.DB.prepare("SELECT o.id,o.amount,o.status,o.created_at,o.buyer_details,p.title,p.product_type FROM orders o JOIN products p ON p.id=o.product_id WHERE o.seller_id=? ORDER BY o.created_at DESC LIMIT 100").bind(user.telegram_id).all(),env.DB.prepare("SELECT id,amount,status,created_at,recipient_id,sender_id,CASE WHEN sender_id=? THEN 'sent' ELSE 'received' END AS direction FROM balance_transfer_codes WHERE sender_id=? OR recipient_id=? ORDER BY created_at DESC LIMIT 100").bind(user.telegram_id,user.telegram_id,user.telegram_id).all()]);return reply({purchases:a.results||[],sales:b.results||[],transfers:c.results||[]});}
@@ -543,7 +569,40 @@ if(path==="/api/auth/google"&&request.method==="POST"){
   const totalEarned=(o.results||[]).filter(x=>["paid","delivered","completed"].includes(x.status)).reduce((a,x)=>a+Number(x.amount||0),0);
   return reply({user:u,products:p.results||[],orders:o.results||[],totalEarned});
  }
- if(path==="/api/owner/withdrawals"&&request.method==="GET"){
+ if(path==="/api/withdrawals"&&request.method==="POST"){
+  if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Недостаточно прав."},403);
+  const d=await body(),amount=Math.round(Number(d.amount)*100)/100,method=String(d.method||"");
+  const details=d.details&&typeof d.details==="object"?d.details:{};
+  if(!Number.isFinite(amount)||amount<=0||amount>1000000000)return reply({error:"Введите корректную сумму вывода."},400);
+  if(method==="stars"&&!Number.isInteger(amount))return reply({error:"Для вывода в Telegram Stars укажите целое количество."},400);
+  if(!["stars","rub","crypto"].includes(method))return reply({error:"Выберите способ вывода."},400);
+  let payout={};
+  if(method==="stars")payout={currency:"XTR",stars:amount,rate:"1 звезда = 1 ₽"};
+  if(method==="rub"){
+    const channel=String(details.channel||""),value=String(details.value||"").trim().slice(0,250);
+    if(!["phone","ewallet"].includes(channel)||value.length<5)return reply({error:"Укажите номер телефона или реквизиты электронного кошелька."},400);
+    payout={channel,value,bank:String(details.bank||"").trim().slice(0,100)};
+  }
+  if(method==="crypto"){
+    const asset=String(details.asset||""),network=String(details.network||""),address=String(details.address||"").trim().slice(0,250);
+    if(!["TON","USDT"].includes(asset)||!["TON","TRC20","ERC20","BEP20"].includes(network)||address.length<12)return reply({error:"Укажите криптовалюту, сеть и корректный адрес кошелька."},400);
+    if(asset==="TON"&&network!=="TON")return reply({error:"Для TON доступна только сеть TON."},400);
+    payout={asset,network,address,settlement:"Криптоэквивалент рассчитывает владелец при выплате"};
+  }
+  const created=await env.DB.batch([
+    env.DB.prepare("UPDATE users SET seller_balance=seller_balance-?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND seller_balance>=? RETURNING seller_balance").bind(amount,user.telegram_id,amount),
+    env.DB.prepare("INSERT INTO withdrawal_requests(seller_id,amount,method,payout_details) SELECT ?,?,?,? WHERE changes()=1 RETURNING id").bind(user.telegram_id,amount,method,JSON.stringify(payout)),
+    env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,?,'withdrawal','withdrawal_'||id,'Заявка на вывод средств #'||id FROM withdrawal_requests WHERE id=(SELECT MAX(id) FROM withdrawal_requests WHERE seller_id=?) AND changes()=1").bind(user.telegram_id,-amount,user.telegram_id)
+  ]);
+  const requestId=Number(created?.[1]?.results?.[0]?.id||0);
+  if(!requestId)return reply({error:"Недостаточно средств на балансе продавца или не удалось создать заявку."},400);
+  const balance=Number(created?.[0]?.results?.[0]?.seller_balance||0);
+  const methodName=method==="stars"?"Telegram Stars":method==="rub"?"Рубли":"Криптовалюта";
+  const detailText=method==="stars"?"Количество: "+amount+" ⭐ (1 ⭐ = 1 ₽)":method==="rub"?"Канал: "+(payout.channel==="phone"?"телефон":"электронный кошелёк")+"\nРеквизиты: "+payout.value+"\nБанк/сервис: "+(payout.bank||"не указан"):"Актив: "+payout.asset+"\nСеть: "+payout.network+"\nАдрес: "+payout.address;
+  await send(env,8127900151,"💸 Заявка на вывод средств #"+requestId+"\nПродавец: "+(user.username?"@"+user.username:"без username")+"\nTelegram ID: "+user.telegram_id+"\nСумма: "+amount.toFixed(2)+" ₽\nСпособ: "+methodName+"\n"+detailText+"\nСтатус: ожидает решения").catch(()=>{});
+  return reply({success:true,request_id:requestId,balance,message:"Заявка создана и отправлена владельцу на рассмотрение."});
+}
+if(path==="/api/owner/withdrawals"&&request.method==="GET"){
   if(!user||user.role!=="owner")return reply({error:"Недостаточно прав."},403);
   const q=await env.DB.prepare("SELECT w.id,w.seller_id,w.amount,w.method,w.payout_details,w.status,w.created_at,w.decided_at,w.decision_note,u.username FROM withdrawal_requests w JOIN users u ON u.telegram_id=w.seller_id ORDER BY w.created_at DESC LIMIT 200").all();
   return reply((q.results||[]).map(x=>({...x,payout_details:(()=>{try{return JSON.parse(x.payout_details||"{}")}catch{return {}}})()})));
@@ -557,7 +616,19 @@ if(path==="/api/auth/google"&&request.method==="POST"){
   return reply({balance:Number(u?.seller_balance||0),withdrawals:(w.results||[]).map(x=>({...x,payout_details:(()=>{try{return JSON.parse(x.payout_details||"{}")}catch{return {}}})()}))});
  }
 
- if(path==="/api/products/delete-request"&&request.method==="POST"){
+ if(request.method==="POST"&&/^\/api\/products\/\d+\/delete$/.test(path)){
+  if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Недостаточно прав."},403);
+  const id=Number(path.split("/")[3]),p=await env.DB.prepare("SELECT id,seller_id,status FROM products WHERE id=?").bind(id).first();
+  if(!p)return reply({error:"Товар не найден."},404);
+  if(user.role==="seller"&&Number(p.seller_id)!==Number(user.telegram_id))return reply({error:"Вы можете удалять только собственные товары."},403);
+  if(p.status==="deleted")return reply({error:"Товар уже удалён."},400);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE products SET status='deleted' WHERE id=?").bind(id),
+    env.DB.prepare("UPDATE moderation_requests SET status='rejected',decision_note='Товар удалён владельцем или продавцом до решения',decided_by=?,decided_at=CURRENT_TIMESTAMP WHERE product_id=? AND kind IN ('product','product_delete') AND status='pending'").bind(user.telegram_id,id)
+  ]);
+  return reply({success:true,message:"Товар удалён из каталога."});
+}
+if(path==="/api/products/delete-request"&&request.method==="POST"){
   if(!user||user.role!=="support")return reply({error:"Недостаточно прав."},403);
   const d=await body(),id=Number(d.product_id),reason=String(d.reason||"").trim().slice(0,500);
   if(!Number.isSafeInteger(id)||id<1||reason.length<5)return reply({error:"Укажите товар и причину удаления (не менее 5 символов)."},400);
@@ -570,7 +641,15 @@ if(path==="/api/auth/google"&&request.method==="POST"){
   await send(env,8127900151,"Запрос поддержки на удаление товара #"+id+" («"+p.title+"»): "+reason).catch(e=>console.error("delete_request_notify",String(e?.message||e)));
   return reply({success:true,request_id:Number(r.id),message:"Запрос отправлен владельцу."});
  }
- if(path==="/api/moderation/pending"&&request.method==="GET"){
+ if(path.startsWith("/api/moderation/products/")&&path.endsWith("/image")&&request.method==="GET"){
+  if(!user||!["owner","admin","support"].includes(user.role))return new Response("Forbidden",{status:403});
+  const parts=path.split("/"),id=Number(parts[4]);
+  if(!Number.isSafeInteger(id)||id<1)return new Response("Not found",{status:404});
+  const p=await env.DB.prepare("SELECT image_data,image_mime FROM products WHERE id=? AND status IN ('pending','active','frozen','rejected')").bind(id).first();
+  if(!p?.image_data||!["image/jpeg","image/png","image/webp"].includes(p.image_mime))return new Response("Not found",{status:404});
+  return new Response(Uint8Array.from(atob(p.image_data),c=>c.charCodeAt(0)),{headers:{"content-type":p.image_mime,"cache-control":"private, no-store"}});
+}
+if(path==="/api/moderation/pending"&&request.method==="GET"){
   if(!user||!["owner","admin","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
   const q=await env.DB.prepare("SELECT m.id,m.kind,m.requested_by,m.target_user_id,m.product_id,m.reason,m.duration_hours,m.status,m.created_at,p.title AS product_title,p.category,p.price,(p.image_data IS NOT NULL) AS has_image,u.username AS requested_username FROM moderation_requests m LEFT JOIN products p ON p.id=m.product_id LEFT JOIN users u ON u.telegram_id=m.requested_by WHERE m.status='pending' ORDER BY m.created_at ASC LIMIT 200").all();
   return reply(q.results||[]);
@@ -598,7 +677,46 @@ if(path==="/api/auth/google"&&request.method==="POST"){
   return reply({success:true,role});
  }
 
- if(path==="/api/support/tickets"&&request.method==="GET"){
+ if(path==="/api/support/ban-request"&&request.method==="POST"){
+  if(!user||!["owner","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
+  const d=await body(),target=Number(d.telegram_id),reason=String(d.reason||"").trim().slice(0,500);
+  const hours=d.duration_hours===null||d.duration_hours===undefined||d.duration_hours===""?null:Number(d.duration_hours);
+  if(!Number.isSafeInteger(target)||target<1||target===8127900151||!reason||(hours!==null&&(!Number.isInteger(hours)||hours<1||hours>8760)))return reply({error:"Укажите Telegram ID, причину и корректный срок либо оставьте срок пустым для постоянной блокировки."},400);
+  const exists=await env.DB.prepare("SELECT telegram_id FROM users WHERE telegram_id=?").bind(target).first();
+  if(!exists)return reply({error:"Пользователь не найден."},404);
+  const created=await env.DB.prepare("INSERT INTO moderation_requests(kind,requested_by,target_user_id,reason,duration_hours) VALUES('ban',?,?,?,?) RETURNING id").bind(user.telegram_id,target,reason,hours).first();
+  await send(env,8127900151,"Запрос на блокировку пользователя. Заявка #"+created.id+"; Telegram ID "+target+"; срок "+(hours===null?"навсегда":hours+" ч.")+"; причина: "+reason).catch(()=>{});
+  return reply({success:true,request_id:Number(created.id),message:"Запрос отправлен владельцу. Ожидайте решения."});
+}
+if(path.startsWith("/api/support/user/")&&request.method==="GET"){
+  if(!user||!["owner","support","admin"].includes(user.role))return reply({error:"Недостаточно прав."},403);
+  const target=Number(path.slice("/api/support/user/".length));
+  if(!Number.isSafeInteger(target)||target<1)return reply({error:"Некорректный Telegram ID."},400);
+  const [u,ledger,purchases,sales,transfers]=await Promise.all([
+    env.DB.prepare("SELECT telegram_id,username,role,balance,is_banned,banned_until,banned_reason,created_at FROM users WHERE telegram_id=?").bind(target).first(),
+    env.DB.prepare("SELECT amount,type,description,created_at FROM transactions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 200").bind(target).all(),
+    env.DB.prepare("SELECT o.id,o.amount,o.status,o.created_at,p.title,COALESCE(s.display_name,s.username,'Продавец') AS store_name FROM orders o JOIN products p ON p.id=o.product_id JOIN users s ON s.telegram_id=o.seller_id WHERE o.buyer_id=? ORDER BY o.created_at DESC LIMIT 100").bind(target).all(),
+    env.DB.prepare("SELECT o.id,o.amount,o.status,o.created_at,p.title,COALESCE(b.display_name,b.username,'Покупатель') AS buyer_name FROM orders o JOIN products p ON p.id=o.product_id JOIN users b ON b.telegram_id=o.buyer_id WHERE o.seller_id=? ORDER BY o.created_at DESC LIMIT 100").bind(target).all(),
+    env.DB.prepare("SELECT id,amount,status,created_at,recipient_id,sender_id FROM balance_transfer_codes WHERE sender_id=? OR recipient_id=? ORDER BY created_at DESC LIMIT 100").bind(target,target).all()
+  ]);
+  if(!u)return reply({error:"Пользователь не найден."},404);
+  return reply({user:u,transactions:ledger.results||[],purchases:purchases.results||[],sales:sales.results||[],transfers:transfers.results||[]});
+}
+if(path.startsWith("/api/support/actions/")&&path.endsWith("/review")&&request.method==="POST"){
+  if(!user||!["owner","admin"].includes(user.role))return reply({error:"Недостаточно прав."},403);
+  const parts=path.split("/"),actionId=Number(parts[4]),d=await body(),decision=String(d.decision||"").toLowerCase();
+  const status=["approve","approved"].includes(decision)?"approved":["reject","rejected"].includes(decision)?"rejected":null;
+  if(!Number.isSafeInteger(actionId)||actionId<1||!status)return reply({error:"Проверьте заявку и решение."},400);
+  const action=await env.DB.prepare("SELECT id,ticket_id,user_id,action_type,status FROM support_action_requests WHERE id=? AND status='pending'").bind(actionId).first();
+  if(!action)return reply({error:"Запрос уже обработан или не найден."},404);
+  const note=String(d.note||"").trim().slice(0,500);
+  const updated=await env.DB.prepare("UPDATE support_action_requests SET status=?,reviewed_by=?,review_note=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").bind(status,user.telegram_id,note,actionId).run();
+  if(!Number(updated?.meta?.changes||0))return reply({error:"Запрос уже обработан."},409);
+  const message=status==="approved"?"Запрос поддержки №"+actionId+" одобрен. Дальнейшая обработка будет выполнена сотрудником вручную; автоматического списания или возврата не было.":"Запрос поддержки №"+actionId+" отклонён. "+(note||"По дополнительным вопросам обратитесь в поддержку.");
+  await send(env,action.user_id,message).catch(()=>{});
+  return reply({success:true,status});
+}
+if(path==="/api/support/tickets"&&request.method==="GET"){
   if(!user)return reply({error:"Необходимо войти."},401);
   const staff=["owner","admin","support"].includes(user.role);
   const q=staff
@@ -684,7 +802,11 @@ if(path==="/api/auth/google"&&request.method==="POST"){
   return reply(p);
  }
 
- if(path==="/api/buy"&&request.method==="POST"){
+ if(path.startsWith("/api/orders/")&&path.endsWith("/refund")&&request.method==="POST"){
+  if(!user||!["owner","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
+  return reply({error:"Автоматический возврат временно отключён до сверки финансового журнала. Заказ и баланс не изменены; передайте запрос владельцу на ручную проверку."},503);
+}
+if(path==="/api/buy"&&request.method==="POST"){
   if(!user)return reply({error:"Необходимо войти через Telegram."},401);
   if(user.is_banned&&(!user.banned_until||Date.parse(user.banned_until)>Date.now()))return reply({error:"Ваш аккаунт заблокирован."},403);
   const d=await body(),productId=Number(d.product_id);
