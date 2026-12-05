@@ -56,3 +56,12 @@ All payment providers remain disabled. The legacy payment proxy has been removed
 ## Legacy sources
 
 `server.js`, `migrate.js`, `database/schema.sql`, `support-service.js` and the old PostgreSQL modules are historical references only. They are not deployed to production and must not be run against D1.
+
+
+## Auxiliary and staging Workers
+
+- `world-tg-api` — auxiliary read-only catalog/image and health endpoints backed by D1. The main website and Mini App use `world-tg-bot` as their shared API.
+- `world-shop-api-staging` — Cloudflare-only staging endpoint. Business API routes intentionally return HTTP 501 until migrated and must not be used by the live website.
+- `world-tg-about` — static informational page.
+
+These are Cloudflare Workers, not external hosting services. Keep staging separate from production traffic.
