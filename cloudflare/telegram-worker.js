@@ -557,7 +557,7 @@ if(path==="/api/products/add"&&request.method==="POST"){
    if(user.role!=="owner")statements.push(env.DB.prepare("INSERT INTO moderation_requests(kind,requested_by,product_id,reason) VALUES('product',?,?,?)").bind(user.telegram_id,created.id,"Новый товар на модерацию"));
    if(statements.length)await env.DB.batch(statements);
   }catch(e){await env.DB.prepare("DELETE FROM digital_code_inventory WHERE product_id=?").bind(created.id).run().catch(()=>{});await env.DB.prepare("DELETE FROM products WHERE id=? AND seller_id=?").bind(created.id,user.telegram_id).run().catch(()=>{});console.error("digital_product_create_failed",String(e?.message||e));return reply({error:"Не удалось безопасно сохранить цифровые ключи. Товар не создан."},503);}
-  return reply({success:true,product_id:Number(created.id),status,stock:codes.length,message:status==="active"?"Товар опубликован.":"Заявка отправлена на модерацию."});
+  return reply({success:true,product_id:Number(created.id),status,pending:status!=="active",stock:codes.length,message:status==="active"?"Товар опубликован.":"Заявка отправлена на модерацию."});
 }
 if(path.startsWith("/api/products/")&&path.endsWith("/stock")&&request.method==="POST"){
   if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Недостаточно прав."},403);
