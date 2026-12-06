@@ -6,29 +6,14 @@ const SITE_URL = "https://world-tg-site.worldtgshop.workers.dev/";
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 }
+function digitalB64(bytes){let s='';for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
+function digitalUnb64(value){const s=atob(String(value||''));const out=new Uint8Array(s.length);for(let i=0;i<s.length;i++)out[i]=s.charCodeAt(i);return out;}
+async function digitalCryptoKey(env){const raw=digitalUnb64(env.DIGITAL_DATA_ENCRYPTION_KEY||'');if(raw.length!==32)throw new Error('digital_encryption_key_invalid');return crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['encrypt','decrypt']);}
+async function sealDigitalData(env,value){const iv=crypto.getRandomValues(new Uint8Array(12));const key=await digitalCryptoKey(env);const plain=new TextEncoder().encode(JSON.stringify(value));const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plain);return JSON.stringify({v:1,alg:'A256GCM',iv:digitalB64(iv),data:digitalB64(new Uint8Array(cipher))});}
+async function openDigitalData(env,value){const box=JSON.parse(String(value||'{}'));if(box.v!==1||box.alg!=='A256GCM'||typeof box.iv!=='string'||typeof box.data!=='string')throw new Error('digital_data_invalid');const key=await digitalCryptoKey(env);const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:digitalUnb64(box.iv)},key,digitalUnb64(box.data));return JSON.parse(new TextDecoder().decode(plain));}
 
-async function digitalDeliveryCryptoKey(env) {
-  const hex=String(env.DIGITAL_DELIVERY_KEY||"").trim();
-  if(!/^[a-f0-9]{64}$/i.test(hex))throw new Error("DIGITAL_DELIVERY_KEY is not configured");
-  const raw=Uint8Array.from(hex.match(/.{2}/g),x=>parseInt(x,16));
-  return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);
-}
-function digitalBytesToBase64(bytes) {
-  let binary="";for(const b of bytes)binary+=String.fromCharCode(b);return btoa(binary);
-}
-function digitalBase64ToBytes(value) {
-  const binary=atob(String(value||""));return Uint8Array.from(binary,c=>c.charCodeAt(0));
-}
-async function encryptDigitalDeliveryCode(env,code) {
-  const key=await digitalDeliveryCryptoKey(env),iv=crypto.getRandomValues(new Uint8Array(12));
-  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(code));
-  return {ciphertext:digitalBytesToBase64(new Uint8Array(encrypted)),iv:digitalBytesToBase64(iv)};
-}
-async function decryptDigitalDeliveryCode(env,ciphertext,iv) {
-  const key=await digitalDeliveryCryptoKey(env);
-  const decrypted=await crypto.subtle.decrypt({name:"AES-GCM",iv:digitalBase64ToBytes(iv)},key,digitalBase64ToBytes(ciphertext));
-  return new TextDecoder().decode(decrypted);
-}
+async function encryptDigitalDeliveryCode(env,code){const box=JSON.parse(await sealDigitalData(env,{code}));return {ciphertext:box.data,iv:box.iv};}
+async function decryptDigitalDeliveryCode(env,ciphertext,iv){const value=await openDigitalData(env,JSON.stringify({v:1,alg:"A256GCM",iv,data:ciphertext}));if(!value||typeof value.code!=="string")throw new Error("digital_code_payload_invalid");return value.code;}
 
 async function tg(env, method, payload = {}) {
   if (!env.BOT_TOKEN) throw new Error("BOT_TOKEN is not configured");
@@ -226,6 +211,7 @@ async function handleMessage(env, message) {
   const chatId = message.chat.id;
   const text = String(message.text || "").trim();
   const command = (text.split(/\s+/)[0] || "").split("@")[0].toLowerCase();
+  if(command==="/reply"){const parts=text.split(/\s+/),ticketId=Number(parts[1]),answer=parts.slice(2).join(" ").trim();if(String(id)!==OWNER_ID){await send(env,chatId,"Эта команда доступна только владельцу магазина.");return;}if(!Number.isSafeInteger(ticketId)||ticketId<1||!answer){await send(env,chatId,"Формат: /reply НОМЕР_ОБРАЩЕНИЯ текст ответа");return;}const t=await env.DB.prepare("SELECT id,user_id FROM support_tickets WHERE id=?").bind(ticketId).first();if(!t){await send(env,chatId,"Обращение не найдено.");return;}await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'owner',?)").bind(ticketId,id,answer.slice(0,4000)).run();await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run();await send(env,t.user_id,"💬 Ответ поддержки по обращению #"+ticketId+":\n\n"+answer.slice(0,3900),homeMarkup());await send(env,chatId,"✅ Ответ отправлен и сохранён в Mini App.");return;}
   if(["/sellerapps","/sellerapprove","/sellerreject"].includes(command)){await handleSellerAdminCommand(env,chatId,id,command,text);return;}
   if (["/start", "/shop", "/help", "/balance", "/profile", "/orders", "/support", "/apply"].includes(command)) {
     if (!(await requireMembership(env, id, chatId))) return;
@@ -260,14 +246,11 @@ async function handleMessage(env, message) {
   }
   if (text && !text.startsWith("/")) {
     if (!(await requireMembership(env, id, chatId))) return;
-    const ticket = await env.DB.prepare("SELECT id FROM support_tickets WHERE user_id=? AND status IN ('ai','active','open') ORDER BY created_at DESC LIMIT 1").bind(id).first();
+    const ticket = await env.DB.prepare("SELECT id FROM support_tickets WHERE user_id=? AND status IN ('ai','active','open','human') ORDER BY created_at DESC LIMIT 1").bind(id).first();
     let ticketId = ticket?.id;
-    if (!ticketId) {
-      const created = await env.DB.prepare("INSERT INTO support_tickets(user_id,source,status,subject) VALUES(?,'bot','ai','Обращение из Telegram') RETURNING id").bind(id).first();
-      ticketId = created?.id;
-    }
-    if (ticketId) await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'user',?)").bind(ticketId, id, text.slice(0, 4000)).run();
-    await send(env, chatId, "✅ Сообщение передано в поддержку. Если потребуется решение владельца магазина, обращение будет передано администрации.", homeMarkup());
+    if (!ticketId) { const created = await env.DB.prepare("INSERT INTO support_tickets(user_id,source,status,subject) VALUES(?,'bot','human','Обращение в поддержку') RETURNING id").bind(id).first(); ticketId = created?.id; }
+    if (ticketId) { await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'user',?)").bind(ticketId,id,text.slice(0,4000)).run(); await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run(); const u=await env.DB.prepare("SELECT username FROM users WHERE telegram_id=?").bind(id).first(); await send(env,OWNER_ID,"📩 Новое сообщение в поддержке WORLD TG SHOP\nОбращение #"+ticketId+"\nПользователь: "+(u?.username?'@'+u.username:id)+" (ID "+id+")\n\n"+text.slice(0,3000)+"\n\nОтвет: /reply "+ticketId+" текст ответа").catch(e=>console.error("support_owner_notify",String(e?.message||e))); }
+    await send(env,chatId,"✅ Сообщение передано владельцу. Ответ придёт сюда и появится в поддержке Mini App.",homeMarkup());
   }
 }
 async function handleCallback(env, query) {
@@ -548,38 +531,35 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
   return reply(q.results||[]);
  }
 
-
- if(path==="/api/products/add"&&request.method==="POST"){
+ 
+if(path==="/api/products/add"&&request.method==="POST"){
   if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Добавлять товары могут только продавцы."},403);
   const d=await body(),title=String(d.title||"").trim(),category=String(d.category||"").trim(),description=String(d.description||"").trim(),price=Math.round(Number(d.price)*100)/100,image=String(d.image_data||""),mime=String(d.image_mime||""),type=String(d.product_type||"standard");
   if(!title||title.length>160||!category||category.length>80||description.length>5000||!Number.isFinite(price)||price<=0||price>10000000)return reply({error:"Проверьте название, категорию и цену."},400);
-  if(!["standard","channel_customization","telegram_stars","telegram_premium","robux","digital_key"].includes(type))return reply({error:"Неизвестный или недоступный тип товара."},400);
+  if(!["standard","channel_customization","telegram_stars","telegram_premium","robux","digital_key","gift_card"].includes(type))return reply({error:"Неизвестный или недоступный тип товара."},400);
   const codes=type==="digital_key"?(Array.isArray(d.delivery_codes)?d.delivery_codes.map(x=>String(x||"").trim()).filter(Boolean):[]):[];
   if(type==="digital_key"){
    if(!codes.length||codes.length>500||codes.some(x=>x.length>500)||codes.reduce((n,x)=>n+x.length,0)>100000)return reply({error:"Добавьте от 1 до 500 цифровых ключей. Один ключ — не более 500 символов."},400);
-   try{await digitalDeliveryCryptoKey(env);}catch{return reply({error:"Защищённое хранилище цифровых ключей ещё не настроено. Товар не создан."},503);}
+   if(!env.DIGITAL_DATA_ENCRYPTION_KEY)return reply({error:"Защищённое хранилище цифровых ключей не настроено."},503);
   }
+  let storedPrivateData="{}";
+  if(type==="gift_card"){if(!env.DIGITAL_DATA_ENCRYPTION_KEY)return reply({error:"Защищённое хранилище цифровых данных не настроено."},503);const input=d.private_data&&typeof d.private_data==="object"&&!Array.isArray(d.private_data)?d.private_data:{};const code=String(input.code||"").trim(),region=String(input.region||"").trim(),denomination=String(input.denomination||"").trim();if(!code||code.length>1000||!region||region.length>80||!denomination||denomination.length>60)return reply({error:"Укажите код, номинал и регион подарочной карты."},400);try{storedPrivateData=await sealDigitalData(env,{code,region,denomination});}catch{return reply({error:"Не удалось зашифровать код карты. Товар не сохранён."},503);}}
   const priceFrom=d.price_from===true||d.price_from===1||d.price_from==="true";
   const maxPrice=priceFrom?Math.round(Number(d.max_price)*100)/100:null;
   if(priceFrom&&(!Number.isFinite(maxPrice)||maxPrice<price||maxPrice>10000000))return reply({error:"Укажите максимальную цену не ниже начальной."},400);
   if(image&&(!["image/jpeg","image/png","image/webp"].includes(mime)||image.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(image)))return reply({error:"Фото должно быть JPG, PNG или WebP размером до 2 МБ."},400);
   const status=user.role==="owner"?"active":"pending";
-  const created=await env.DB.prepare("INSERT INTO products(title,description,price,price_from,max_price,category,subcategory,seller_id,status,product_type,private_data,image_data,image_mime) VALUES(?,?,?,?,?,?,?,?,?,?,'{}',?,?) RETURNING id").bind(title,description,price,priceFrom?1:0,maxPrice,category,String(d.subcategory||"").slice(0,100),user.telegram_id,status,type,image||null,image?mime:null).first();
+  const created=await env.DB.prepare("INSERT INTO products(title,description,price,price_from,max_price,category,subcategory,seller_id,status,product_type,private_data,image_data,image_mime) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id").bind(title,description,price,priceFrom?1:0,maxPrice,category,String(d.subcategory||"").slice(0,100),user.telegram_id,status,type,storedPrivateData,image||null,image?mime:null).first();
   if(!created?.id)return reply({error:"Не удалось создать товар."},503);
   try{
    const statements=[];
    for(const code of codes){const encrypted=await encryptDigitalDeliveryCode(env,code);statements.push(env.DB.prepare("INSERT INTO digital_code_inventory(product_id,code_ciphertext,code_iv,status) VALUES(?,?,?,'available')").bind(created.id,encrypted.ciphertext,encrypted.iv));}
    if(user.role!=="owner")statements.push(env.DB.prepare("INSERT INTO moderation_requests(kind,requested_by,product_id,reason) VALUES('product',?,?,?)").bind(user.telegram_id,created.id,"Новый товар на модерацию"));
    if(statements.length)await env.DB.batch(statements);
-  }catch(e){
-   await env.DB.prepare("DELETE FROM digital_code_inventory WHERE product_id=?").bind(created.id).run().catch(()=>{});
-   await env.DB.prepare("DELETE FROM products WHERE id=? AND seller_id=?").bind(created.id,user.telegram_id).run().catch(()=>{});
-   console.error("digital_product_create_failed",String(e?.message||e));
-   return reply({error:"Не удалось безопасно сохранить цифровые ключи. Товар не создан."},503);
-  }
+  }catch(e){await env.DB.prepare("DELETE FROM digital_code_inventory WHERE product_id=?").bind(created.id).run().catch(()=>{});await env.DB.prepare("DELETE FROM products WHERE id=? AND seller_id=?").bind(created.id,user.telegram_id).run().catch(()=>{});console.error("digital_product_create_failed",String(e?.message||e));return reply({error:"Не удалось безопасно сохранить цифровые ключи. Товар не создан."},503);}
   return reply({success:true,product_id:Number(created.id),status,stock:codes.length,message:status==="active"?"Товар опубликован.":"Заявка отправлена на модерацию."});
- }
- if(path.startsWith("/api/products/")&&path.endsWith("/stock")&&request.method==="POST"){
+}
+if(path.startsWith("/api/products/")&&path.endsWith("/stock")&&request.method==="POST"){
   if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Недостаточно прав."},403);
   const id=Number(path.split("/")[3]),d=await body();
   if(!Number.isSafeInteger(id)||id<1)return reply({error:"Неверный товар."},400);
@@ -589,20 +569,16 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
   if(product.product_type!=="digital_key"||["deleted","rejected"].includes(product.status))return reply({error:"Для этого товара нельзя добавить цифровые ключи."},409);
   const codes=Array.isArray(d.delivery_codes)?d.delivery_codes.map(x=>String(x||"").trim()).filter(Boolean):[];
   if(!codes.length||codes.length>500||codes.some(x=>x.length>500)||codes.reduce((n,x)=>n+x.length,0)>100000)return reply({error:"Добавьте от 1 до 500 ключей. Один ключ — не более 500 символов."},400);
-  try{
-   await digitalDeliveryCryptoKey(env);
-   const statements=[];
-   for(const code of codes){const encrypted=await encryptDigitalDeliveryCode(env,code);statements.push(env.DB.prepare("INSERT INTO digital_code_inventory(product_id,code_ciphertext,code_iv,status) VALUES(?,?,?,'available')").bind(id,encrypted.ciphertext,encrypted.iv));}
-   await env.DB.batch(statements);
-   if(product.status==="sold")await env.DB.prepare("UPDATE products SET status='active' WHERE id=? AND status='sold'").bind(id).run();
-  }catch(e){console.error("digital_stock_add_failed",String(e?.message||e));return reply({error:"Не удалось безопасно пополнить склад ключей."},503);}
+  try{const statements=[];for(const code of codes){const encrypted=await encryptDigitalDeliveryCode(env,code);statements.push(env.DB.prepare("INSERT INTO digital_code_inventory(product_id,code_ciphertext,code_iv,status) VALUES(?,?,?,'available')").bind(id,encrypted.ciphertext,encrypted.iv));}await env.DB.batch(statements);if(product.status==="sold")await env.DB.prepare("UPDATE products SET status='active' WHERE id=? AND status='sold'").bind(id).run();}
+  catch(e){console.error("digital_stock_add_failed",String(e?.message||e));return reply({error:"Не удалось безопасно пополнить склад ключей."},503);}
   const stock=await env.DB.prepare("SELECT COUNT(*) AS available FROM digital_code_inventory WHERE product_id=? AND status='available'").bind(id).first();
   return reply({success:true,added:codes.length,available:Number(stock?.available||0)});
- }
- if(path==="/api/products/manage"&&request.method==="GET"){
+}
+
+if(path==="/api/products/manage"&&request.method==="GET"){
   if(!user||!["seller","admin","owner","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
   const own=user.role==="seller";
-  const q=await env.DB.prepare("SELECT p.id,p.title,p.description,p.price,p.category,p.subcategory,p.product_type,(p.image_data IS NOT NULL) AS has_image,p.status,p.created_at,COALESCE(u.display_name,u.username,'Продавец') AS seller_name FROM products p JOIN users u ON u.telegram_id=p.seller_id "+(own?"WHERE p.seller_id=? ":"")+"ORDER BY p.created_at DESC LIMIT 200").bind(...(own?[user.telegram_id]:[])).all();
+  const q=await env.DB.prepare("SELECT p.id,p.title,p.description,p.price,p.category,p.subcategory,p.product_type,(p.image_data IS NOT NULL) AS has_image,p.status,p.created_at,COALESCE(u.display_name,u.username,'Продавец') AS seller_name,(SELECT COUNT(*) FROM digital_code_inventory di WHERE di.product_id=p.id AND di.status='available') AS digital_stock FROM products p JOIN users u ON u.telegram_id=p.seller_id "+(own?"WHERE p.seller_id=? ":"")+"ORDER BY p.created_at DESC LIMIT 200").bind(...(own?[user.telegram_id]:[])).all();
   return reply(q.results||[]);
  }
  if(path.startsWith("/api/products/")&&path.endsWith("/delete")&&request.method==="POST"){
@@ -821,9 +797,9 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
   if(!user)return reply({error:"Необходимо войти."},401);
   const d=await body(),message=String(d.message||"").trim().slice(0,4000);
   if(message.length<2)return reply({error:"Напишите сообщение."},400);
-  const ticket=await env.DB.prepare("INSERT INTO support_tickets(user_id,source,status,subject) VALUES(?,'web','ai','Обращение в поддержку') RETURNING id").bind(user.telegram_id).first();
+  const ticket=await env.DB.prepare("INSERT INTO support_tickets(user_id,source,status,subject) VALUES(?,'web','human','Обращение в поддержку') RETURNING id").bind(user.telegram_id).first();
   await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'user',?)").bind(ticket.id,user.telegram_id,message).run();
-  await send(env,8127900151,"Новое обращение в поддержку #"+ticket.id+" от "+(user.username?"@"+user.username:user.telegram_id)+":\n"+message).catch(e=>console.error("support_notify",String(e?.message||e)));
+  await send(env,8127900151,"📩 Новое обращение #"+ticket.id+" от "+(user.username?"@"+user.username:user.telegram_id)+" (ID "+user.telegram_id+"):\n"+message+"\n\nОтвет: /reply "+ticket.id+" текст ответа").catch(e=>console.error("support_notify",String(e?.message||e)));
   return reply({success:true,ticket_id:Number(ticket.id)});
  }
  if(path.startsWith("/api/support/tickets/")&&path.endsWith("/messages")&&request.method==="GET"){
@@ -841,17 +817,12 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
   if(!Number.isSafeInteger(id)||id<1||message.length<2)return reply({error:"Проверьте обращение и сообщение."},400);
   const ticket=await env.DB.prepare("SELECT id,user_id,status FROM support_tickets WHERE id=?").bind(id).first();
   if(!ticket||(!staff&&Number(ticket.user_id)!==Number(user.telegram_id)))return reply({error:"Обращение не найдено."},404);
-  if(staff&&ticket.status!=="human")return reply({error:"Ответ оператора разрешён только после запроса пользователя."},409);
   if(!staff&&ticket.status==="closed")return reply({error:"Обращение закрыто."},409);
   const role=staff?user.role:"user";
   await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,?,?)").bind(id,user.telegram_id,role,message).run();
-  if(!staff&&/оператор|человек|живой специалист/i.test(message)){
-   await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
-   await send(env,8127900151,"Пользователь просит оператора в обращении #"+id+": "+message).catch(e=>console.error("support_escalation",String(e?.message||e)));
-  }else{
-   await env.DB.prepare("UPDATE support_tickets SET updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
-   if(staff)await send(env,ticket.user_id,"Ответ поддержки по обращению #"+id+":\n"+message).catch(e=>console.error("support_user_notice",String(e?.message||e)));
-  }
+  await env.DB.prepare("UPDATE support_tickets SET status=CASE WHEN status='closed' THEN status ELSE 'human' END,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+  if(staff){await send(env,ticket.user_id,"💬 Ответ поддержки по обращению #"+id+":\n\n"+message).catch(e=>console.error("support_user_notice",String(e?.message||e)));}
+  else{const u=await env.DB.prepare("SELECT username FROM users WHERE telegram_id=?").bind(user.telegram_id).first();await send(env,8127900151,"📩 Новое сообщение в обращении #"+id+" от "+(u?.username?"@"+u.username:user.telegram_id)+":\n"+message+"\n\nОтвет: /reply "+id+" текст ответа").catch(e=>console.error("support_notify",String(e?.message||e)));}
   return reply({success:true});
  }
  if(path.startsWith("/api/support/tickets/")&&path.endsWith("/actions")&&request.method==="GET"){
@@ -945,12 +916,8 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(product.status!=="active")return reply({error:"Товар больше недоступен для покупки."},404);
   if(Number(product.seller_id)===Number(user.telegram_id))return reply({error:"Нельзя купить собственный товар."},400);
   const type=product.product_type||"standard";
-  if(["roblox_account","telegram_account"].includes(type))return reply({error:"Продажа и автоматическая передача учётных данных отключены. Используйте официальные подарочные карты и коды.",delivery_unavailable:true},403);
-  if(type==="digital_key"){
-   try{await digitalDeliveryCryptoKey(env);}catch{return reply({error:"Защищённая выдача цифровых ключей временно недоступна. Деньги не списаны."},503);}
-   const stock=await env.DB.prepare("SELECT id FROM digital_code_inventory WHERE product_id=? AND status='available' LIMIT 1").bind(productId).first();
-   if(!stock)return reply({error:"Цифровые ключи закончились. Попробуйте позже."},409);
-  }
+  if(["google_account","playstation_account","roblox_account","telegram_account"].includes(type))return reply({error:"Продажа и передача учётных данных отключены. Используйте официальные подарочные карты и цифровые коды.",delivery_unavailable:true},403);if(type==="digital_key"){if(!env.DIGITAL_DATA_ENCRYPTION_KEY)return reply({error:"Защищённая выдача цифровых ключей временно недоступна. Деньги не списаны."},503);const stock=await env.DB.prepare("SELECT id FROM digital_code_inventory WHERE product_id=? AND status='available' LIMIT 1").bind(productId).first();if(!stock)return reply({error:"Цифровые ключи закончились. Попробуйте позже."},409);}
+  let autoGiftCard=null;if(type==="gift_card"){try{autoGiftCard=await openDigitalData(env,product.private_data);if(!autoGiftCard.code||!autoGiftCard.region||!autoGiftCard.denomination)throw new Error("gift_card_fields_missing");}catch{return reply({error:"Данные подарочной карты не готовы к выдаче. Деньги не списаны.",delivery_unavailable:true},503);}}
   const quantity=["telegram_stars","telegram_premium","robux"].includes(type)?Number(d.quantity):1;
   if(type==="telegram_stars"&&(!Number.isInteger(quantity)||quantity<50||quantity>10000))return reply({error:"Количество Telegram Stars должно быть от 50 до 10 000."},400);
   if(type==="telegram_premium"&&![3,6,12].includes(quantity))return reply({error:"Telegram Premium доступен на 3, 6 или 12 месяцев."},400);
@@ -981,7 +948,7 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(!/^[A-Za-z0-9._:-]{8,120}$/.test(idem))idem=siteHex(crypto.getRandomValues(new Uint8Array(16)));
   const prior=await env.DB.prepare("SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?").bind(user.telegram_id,idem).first();
   if(prior?.order_id)return reply({success:true,order_id:Number(prior.order_id),total:amount,quantity,duplicate:true});
-  const buyerDetails=JSON.stringify(clean),single=["telegram_account","roblox_account"].includes(type);
+  const buyerDetails=JSON.stringify(clean),single=["gift_card"].includes(type);
   let result;
   try{
    result=await env.DB.batch([
@@ -1004,8 +971,11 @@ if(path==="/api/buy"&&request.method==="POST"){
    return reply({error:Number(fresh?.balance||0)<amount?"Недостаточно средств на балансе.":"Товар уже недоступен. Обновите каталог."},400);
   }
   const info=Object.entries(clean).map(([k,v])=>k+": "+String(v)).join("; ")||"Не требуются";
-  const buyerMsg="✅ ПОКУПКА ОФОРМЛЕНА\nЗаказ #"+orderId+"\nТовар: "+product.title+"\nКоличество: "+quantity+"\nСумма: "+amount.toFixed(2)+" ₽\nСтатус: оплачен\nДанные заказа: "+info+"\n\nПродавец получил уведомление.";
-  const sellerMsg="🛒 НОВЫЙ ЗАКАЗ #"+orderId+"\nТовар: "+product.title+"\nПокупатель: "+(user.username?"@"+user.username:user.telegram_id)+"\nКоличество: "+quantity+"\nСумма: "+amount.toFixed(2)+" ₽\nКомиссия магазина 3%: "+fee.toFixed(2)+" ₽\nК начислению продавцу: "+sellerAmount.toFixed(2)+" ₽\nДанные: "+info;
+  let giftDelivery="";if(autoGiftCard)giftDelivery="\n\n🎁 ПОДАРОЧНАЯ КАРТА\nНоминал: "+autoGiftCard.denomination+"\nРегион: "+autoGiftCard.region+"\nКод: "+autoGiftCard.code;
+const manualAccount=type==="google_account"||type==="playstation_account";
+  const accountNote=manualAccount?"\n\n🔐 ПЕРЕДАЧА АККАУНТА\nПродавец свяжется с вами в Telegram и передаст данные аккаунта напрямую. Пароль не хранится в WORLD TG SHOP. Если продавец не связался, откройте поддержку и укажите номер заказа.":"";
+  const buyerMsg="✅ ПОКУПКА ОФОРМЛЕНА\nЗаказ #"+orderId+"\nТовар: "+product.title+"\nКоличество: "+quantity+"\nСумма: "+amount.toFixed(2)+" ₽\nСтатус: оплачен\nДанные заказа: "+info+giftDelivery+accountNote+"\n\nПродавец получил уведомление.";
+  const sellerMsg="🛒 НОВЫЙ ЗАКАЗ #"+orderId+"\nТовар: "+product.title+"\nПокупатель: "+(user.username?"@"+user.username:user.telegram_id)+"\nКоличество: "+quantity+"\nСумма: "+amount.toFixed(2)+" ₽\nКомиссия магазина 3%: "+fee.toFixed(2)+" ₽\nК начислению продавцу: "+sellerAmount.toFixed(2)+" ₽\nДанные: "+info+(manualAccount?"\n\n🔐 Свяжитесь с покупателем в Telegram и передайте данные аккаунта напрямую. Не отправляйте пароли в WORLD TG SHOP.":"")
   await Promise.all([
    send(env,user.telegram_id,buyerMsg).catch(e=>console.error("buyer_order_message_failed",String(e?.message||e))),
    send(env,product.seller_id,sellerMsg).catch(e=>console.error("seller_order_message_failed",String(e?.message||e))),
@@ -1014,27 +984,23 @@ if(path==="/api/buy"&&request.method==="POST"){
   return reply({success:true,message:"Покупка успешно оформлена.",order_id:orderId,total:amount,quantity});
  }
 
-
- if(path.startsWith("/api/orders/")&&path.endsWith("/delivery")&&request.method==="GET"){
+ 
+if(path.startsWith("/api/orders/")&&path.endsWith("/delivery")&&request.method==="GET"){
   if(!user)return reply({error:"Необходимо войти."},401);
   const id=Number(path.split("/")[3]);
   if(!Number.isSafeInteger(id)||id<1)return reply({error:"Неверный номер заказа."},400);
-  const order=await env.DB.prepare("SELECT o.id,o.status,o.buyer_id,o.product_id,p.product_type FROM orders o JOIN products p ON p.id=o.product_id WHERE o.id=? AND o.buyer_id=?").bind(id,user.telegram_id).first();
+  const order=await env.DB.prepare("SELECT o.id,o.status,o.buyer_id,o.product_id,p.product_type,p.private_data FROM orders o JOIN products p ON p.id=o.product_id WHERE o.id=? AND o.buyer_id=?").bind(id,user.telegram_id).first();
   if(!order)return reply({error:"Заказ не найден."},404);
   if(!["paid","delivered","completed"].includes(order.status))return reply({error:"Данные заказа пока недоступны."},409);
   if(order.product_type==="digital_key"){
-   try{
-    await digitalDeliveryCryptoKey(env);
-    const item=await env.DB.prepare("SELECT code_ciphertext,code_iv FROM digital_code_inventory WHERE order_id=? AND product_id=? AND status='sold'").bind(id,order.product_id).first();
-    if(!item)return reply({error:"Ключ для заказа не найден. Обратитесь в поддержку."},409);
-    const code=await decryptDigitalDeliveryCode(env,item.code_ciphertext,item.code_iv);
-    return reply({success:true,delivery:{type:"code",code}});
-   }catch(e){console.error("digital_delivery_failed",String(e?.message||e));return reply({error:"Не удалось расшифровать ключ. Обратитесь в поддержку."},503);}
+   try{const item=await env.DB.prepare("SELECT code_ciphertext,code_iv FROM digital_code_inventory WHERE order_id=? AND product_id=? AND status='sold'").bind(id,order.product_id).first();if(!item)return reply({error:"Ключ для заказа не найден. Обратитесь в поддержку."},409);const code=await decryptDigitalDeliveryCode(env,item.code_ciphertext,item.code_iv);return reply({success:true,delivery:{type:"code",code}});}
+   catch(e){console.error("digital_delivery_failed",String(e?.message||e));return reply({error:"Не удалось расшифровать ключ. Обратитесь в поддержку."},503);}
   }
-  if(["roblox_account","telegram_account"].includes(order.product_type))return reply({error:"Выдача учётных данных отключена. Обратитесь в поддержку для проверки заказа."},403);
+  if(order.product_type==="gift_card"){try{const data=await openDigitalData(env,order.private_data);if(data.code&&data.region&&data.denomination)return reply({success:true,delivery:{type:"gift_card",code:data.code,region:data.region,denomination:data.denomination}});throw new Error("gift_card_fields_missing");}catch{return reply({error:"Не удалось безопасно получить код карты. Обратитесь в поддержку."},503);}}
+  if(["google_account","playstation_account","roblox_account","telegram_account"].includes(order.product_type))return reply({error:"Выдача учётных данных отключена. Обратитесь в поддержку для проверки заказа."},403);
   return reply({success:true,delivery:null,message:"Заказ принят продавцом. Автоматическая выдача для этого товара не настроена."});
- }
- if(path==="/api/payment/methods"&&request.method==="GET"){
+}
+if(path==="/api/payment/methods"&&request.method==="GET"){
   const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN);
   return reply({cryptobot:cryptoPay,sbp:rolly,crypto:rolly,direct_transfer:false,owner_transfer:false,telegram_stars:false});
  }
