@@ -586,7 +586,7 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
   const product=await env.DB.prepare("SELECT id,seller_id,status,product_type FROM products WHERE id=?").bind(id).first();
   if(!product)return reply({error:"Товар не найден."},404);
   if(user.role==="seller"&&Number(product.seller_id)!==Number(user.telegram_id))return reply({error:"Можно пополнять остатки только своих товаров."},403);
-  if(product.product_type!=="digital_key"||["deleted","rejected","sold"].includes(product.status))return reply({error:"Для этого товара нельзя добавить цифровые ключи."},409);
+  if(product.product_type!=="digital_key"||["deleted","rejected"].includes(product.status))return reply({error:"Для этого товара нельзя добавить цифровые ключи."},409);
   const codes=Array.isArray(d.delivery_codes)?d.delivery_codes.map(x=>String(x||"").trim()).filter(Boolean):[];
   if(!codes.length||codes.length>500||codes.some(x=>x.length>500)||codes.reduce((n,x)=>n+x.length,0)>100000)return reply({error:"Добавьте от 1 до 500 ключей. Один ключ — не более 500 символов."},400);
   try{
