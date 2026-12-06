@@ -74,6 +74,6 @@ export default {
   if (!path) return secure(new Response(FILES["/404.html"], {status:404,headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}}));
   let body = request.method === "HEAD" ? null : FILES[path];
   if(body && path.endsWith(".html") && env?.GA_MEASUREMENT_ID) body=body.replace("</head>",'<script async src="https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(env.GA_MEASUREMENT_ID)+'"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date());gtag("config","'+env.GA_MEASUREMENT_ID+'");</script></head>');
-  return secure(new Response(body, {headers:{"content-type":TYPES[path],"cache-control":path==="/index.html"?"no-cache":"public, max-age=3600"}}));
+  return secure(new Response(body, {headers:{"content-type":TYPES[path],"cache-control":["/index.html","/script.js"].includes(path)?"no-cache":"public, max-age=3600"}}));
  }
 };
