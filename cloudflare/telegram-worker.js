@@ -1085,8 +1085,24 @@ export default {
   },
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) { try { return await siteApi(request, env); } catch (e) { console.error("site_api_error", String(e?.message || e)); return json({error:"Ошибка базы данных. Попробуйте позже."}, 500); } }
-    if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/health.json")) {
+    let normalizedPath = url.pathname;
+    while (normalizedPath.length > 1 && normalizedPath.endsWith("/")) normalizedPath = normalizedPath.slice(0, -1);
+    const webhookAliases = {
+      "/api/payments/rollypay/webhook": "/webhooks/rollypay",
+      "/api/webhooks/rollypay": "/webhooks/rollypay",
+      "/webhook/rollypay": "/webhooks/rollypay",
+      "/api/payments/cryptobot/webhook": "/webhooks/cryptobot",
+      "/api/webhooks/cryptobot": "/webhooks/cryptobot",
+      "/webhook/cryptobot": "/webhooks/cryptobot",
+      "/api/payments/xrocket/webhook": "/webhooks/xrocket",
+      "/api/webhooks/xrocket": "/webhooks/xrocket",
+      "/webhook/xrocket": "/webhooks/xrocket",
+      "/api/telegram/webhook": "/webhooks/telegram",
+      "/telegram/webhook": "/webhooks/telegram"
+    };
+    const path = webhookAliases[normalizedPath] || normalizedPath;
+    if (path.startsWith("/api/")) { try { return await siteApi(request, env); } catch (e) { console.error("site_api_error", String(e?.message || e)); return json({error:"Ошибка базы данных. Попробуйте позже."}, 500); } }
+    if ((request.method === "GET" || request.method === "HEAD") && (path === "/health" || path === "/health.json")) {
       let db = false, counts = {};
       try {
         const r = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) AS users,(SELECT COUNT(*) FROM products) AS products,(SELECT COUNT(*) FROM orders) AS orders").first();
@@ -1141,7 +1157,7 @@ export default {
         webhook_info: webhookInfo,
         telegram_error: telegramError
       };
-      if (url.pathname === "/health.json" || url.searchParams.get("format") === "json") return json(health);
+      if (path === "/health.json" || url.searchParams.get("format") === "json") { const out = json(health); return request.method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out; }
       const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
         "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
       }[ch]));
@@ -1166,29 +1182,34 @@ export default {
       (lastError ? '<div class="error"><b>Сообщение Telegram:</b><br>'+esc(lastError)+(lastErrorAt ? '<br><small>Последняя ошибка: '+esc(lastErrorAt)+'</small>' : '')+'</div>' : '') +
       '<div class="actions"><a href="/health?repair=1">Проверить и обновить webhook</a><a class="secondary" href="/health.json">Открыть JSON</a><a class="secondary" href="https://t.me/World_tg_shop_bot">Открыть бота</a></div></section>' +
       '<div class="foot">WORLD TG SHOP · Cloudflare Workers · '+new Date().toLocaleString("ru-RU")+'</div></main></body></html>';
-      return new Response(html, { headers: {
+      return new Response(request.method === "HEAD" ? null : html, { headers: {
         "content-type":"text/html; charset=utf-8",
         "cache-control":"no-store, max-age=0",
         "x-content-type-options":"nosniff",
         "referrer-policy":"no-referrer"
       }});
     }
-    if (request.method === "GET" && ["/webhooks/telegram","/webhooks/rollypay","/webhooks/cryptobot","/webhooks/xrocket"].includes(url.pathname)) {
-      return json({ ok:true, endpoint:url.pathname, accepts:"POST", message:"Webhook endpoint is active. Payment providers must send a signed POST request." });
+    const webhookPaths = ["/webhooks/telegram","/webhooks/rollypay","/webhooks/cryptobot","/webhooks/xrocket"];
+    if ((request.method === "GET" || request.method === "HEAD") && webhookPaths.includes(path)) {
+      const out = json({ ok:true, endpoint:path, accepts:"POST", method_required:"POST", message:"Webhook URL responds. Event delivery must use a signed POST request." });
+      return request.method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;
     }
-    if (request.method === "POST" && url.pathname === "/webhooks/rollypay") return paymentProviderWebhook(request,env,"rollypay");
-    if (request.method === "POST" && url.pathname === "/webhooks/cryptobot") return paymentProviderWebhook(request,env,"cryptobot");
-    if (request.method === "POST" && url.pathname === "/webhooks/xrocket") return paymentProviderWebhook(request,env,"xrocket");
-    if (request.method === "POST" && url.pathname === "/setup-webhook") {
+    if (request.method === "POST" && path === "/webhooks/rollypay") return paymentProviderWebhook(request,env,"rollypay");
+    if (request.method === "POST" && path === "/webhooks/cryptobot") return paymentProviderWebhook(request,env,"cryptobot");
+    if (request.method === "POST" && path === "/webhooks/xrocket") return paymentProviderWebhook(request,env,"xrocket");
+    if (webhookPaths.includes(path) && !["GET","HEAD","POST"].includes(request.method)) {
+      return json({ ok:false, error:"method_not_allowed", allowed:["GET","HEAD","POST"] },405);
+    }
+    if (request.method === "POST" && path === "/setup-webhook") {
       try { return await setupWebhook(request, env, url); } catch { return json({ error: "Webhook setup failed. Check bot token and Telegram bot permissions." }, 502); }
     }
     if (request.method !== "POST") return json({ error: "Not found" }, 404);
     if (!env.BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Bot secrets are not configured" }, 503);
     const telegramSecret = request.headers.get("x-telegram-bot-api-secret-token") || "";
-    const webhookPathValid = /^\/webhooks\/telegram\/?$/.test(url.pathname);
+    const webhookPathValid = path === "/webhooks/telegram";
     if (!webhookPathValid && telegramSecret !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Not found" }, 404);
     if (telegramSecret !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
-    if (!webhookPathValid) console.warn("telegram_webhook_received_on_alternate_path", url.pathname);
+    if (!webhookPathValid) console.warn("telegram_webhook_received_on_alternate_path", path);
     try {
       const update = await request.json();
       if (update.message) await handleMessage(env, update.message);
