@@ -72,7 +72,7 @@ The D1 migration `migrations/20261205_telegram_bot_link_tokens.sql` adds the sho
 
 ## Digital code inventory and automatic delivery
 
-Apply `migrations/20261206_digital_code_inventory.sql` to the existing D1 database before deploying the updated bot Worker. This is additive and does not alter existing rows.
+The additive migration `migrations/20261206_digital_code_inventory.sql` has already been applied to the production D1 database. Run it before deploying in any fresh environment; it does not alter existing rows.
 
 The `world-tg-bot` Worker reuses the existing `DIGITAL_DATA_ENCRYPTION_KEY` secret and the existing AES-GCM sealing helpers. No new secret is required. Never expose or commit that secret. The Worker encrypts each uploaded code before writing it to D1; the plaintext is returned only to the buyer who owns the paid order.
 
