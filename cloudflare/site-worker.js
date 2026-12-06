@@ -16,6 +16,12 @@ function secure(response) {
   return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
 
+
+FILES["/index.html"] = FILES["/index.html"]
+ .replace('<label for="webProductTitle">Название товара</label>', '<label for="webProductType">Тип товара</label><select id="webProductType"><option value="standard">Обычный товар / услуга</option><option value="digital_key">Цифровой ключ или код с автоматической выдачей</option></select><label for="webProductTitle">Название товара</label>')
+ .replace('<label for="webProductDescription">Описание</label>', '<label for="webProductDescription">Описание</label><label for="webProductCodes">Цифровые ключи / коды (по одному на строку)</label><textarea id="webProductCodes" rows="5" maxlength="100000" placeholder="XXXXX-XXXXX-XXXXX&#10;YYYYY-YYYYY-YYYYY"></textarea><small>Заполняй только для типа «Цифровой ключ». Коды шифруются на сервере и выдаются по одному после подтверждённой оплаты.</small>')
+ .replace("const payload={title:$('#webProductTitle').value.trim(),category:$('#webProductCategory').value.trim(),price:$('#webProductPrice').value,description:$('#webProductDescription').value.trim(),image_data,image_mime};", "const product_type=$('#webProductType').value;const delivery_codes=$('#webProductCodes').value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);if(product_type==='digital_key'&&!delivery_codes.length)throw new Error('Добавь хотя бы один цифровой ключ.');const payload={title:$('#webProductTitle').value.trim(),category:$('#webProductCategory').value.trim(),price:$('#webProductPrice').value,description:$('#webProductDescription').value.trim(),product_type,delivery_codes,image_data,image_mime};");
+
 export default {
  async fetch(request, env) {
   const url = new URL(request.url);
