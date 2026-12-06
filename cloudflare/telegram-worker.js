@@ -1189,7 +1189,14 @@ export default {
         "referrer-policy":"no-referrer"
       }});
     }
-    const webhookPaths = ["/webhooks/telegram","/webhooks/rollypay","/webhooks/cryptobot","/webhooks/xrocket"];
+    const webhookPaths = ["/webhooks/telegram","/webhooks/rollypay","/webhooks/cryptobot","/webhooks/xrocket","/webhooks/duckgo"];
+    if (path === "/webhooks/duckgo" && (request.method === "GET" || request.method === "HEAD")) {
+      const out = json({ ok:true, provider:"duckgo", endpoint:path, method:"GET", status:"reachable", payment_notifications:"not_configured" });
+      return request.method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;
+    }
+    if (path === "/webhooks/duckgo" && request.method === "POST") {
+      return json({ ok:false, provider:"duckgo", error:"payment_webhook_protocol_not_configured" }, 503);
+    }
     if ((request.method === "GET" || request.method === "HEAD") && webhookPaths.includes(path)) {
       const out = json({ ok:true, endpoint:path, accepts:"POST", method_required:"POST", message:"Webhook URL responds. Event delivery must use a signed POST request." });
       return request.method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;
