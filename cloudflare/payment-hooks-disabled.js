@@ -18,6 +18,10 @@ export default {
         status: response.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
       });
     }
+    const webhookPaths = ["/webhooks/telegram", "/webhooks/rollypay", "/webhooks/cryptobot", "/webhooks/xrocket"];
+    if (request.method === "GET" && webhookPaths.includes(path)) {
+      return respond({ ok:true, endpoint:path, accepts:"POST", forwards_to:"world-tg-bot", message:"Webhook endpoint is active. Provider callbacks must use POST." });
+    }
     const aliases = {
       "/api/payments/rollypay/webhook": "/webhooks/rollypay",
       "/api/payments/cryptobot/webhook": "/webhooks/cryptobot",
