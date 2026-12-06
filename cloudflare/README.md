@@ -79,3 +79,5 @@ The `world-tg-bot` Worker reuses the existing `DIGITAL_DATA_ENCRYPTION_KEY` secr
 Sellers choose **Цифровой ключ** in the website or Telegram Mini App listing form and paste one code per line. New seller listings remain pending moderation. The owner can publish listings immediately. Each successful purchase atomically claims one available code, records its order ID, and credits seller/shop balances using the existing commission rules. A sold code cannot be assigned to another order. Sellers can add stock through `POST /api/products/{id}/stock` with `{ "delivery_codes": ["..."] }`.
 
 The old `roblox_account` and `telegram_account` credential-based product types are blocked for new listings and purchases. Existing rows are preserved; they are not automatically deleted or rewritten.
+
+Legacy Google/PlayStation/Roblox/Telegram account types are excluded from the public catalog and blocked for new listings and purchases. Existing database rows are preserved.
