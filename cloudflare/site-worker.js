@@ -33,6 +33,11 @@ FILES["/app.js"] = FILES["/app.js"]
  .replace("const payload={title:$('#webProductTitle').value.trim(),category:$('#webProductCategory').value.trim(),price:$('#webProductPrice').value,description:$('#webProductDescription').value.trim(),image_data,image_mime};", "const product_type=$('#webProductType').value;const delivery_codes=$('#webProductCodes').value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);if(product_type==='digital_key'&&!delivery_codes.length)throw new Error('Добавь хотя бы один цифровой ключ.');const private_data=product_type==='gift_card'?{code:$('#webGiftCardCode').value.trim(),region:$('#webGiftCardRegion').value.trim(),denomination:$('#webGiftCardDenomination').value.trim()}:undefined;if(product_type==='gift_card'&&(!private_data.code||!private_data.region||!private_data.denomination))throw new Error('Заполни код, регион и номинал подарочной карты.');const payload={title:$('#webProductTitle').value.trim(),category:$('#webProductCategory').value.trim(),price:$('#webProductPrice').value,description:$('#webProductDescription').value.trim(),product_type,delivery_codes,private_data,image_data,image_mime};")
  .replace("const type=product.product_type||'standard',details={};let quantity=1;", "const type=product.product_type||'standard';if(['google_account','playstation_account','roblox_account','telegram_account'].includes(type))return toast('Продажа и передача учётных данных отключены. Используйте официальные подарочные карты и цифровые коды.');const details={};let quantity=1;");
 
+
+FILES["/app.js"] = FILES["/app.js"]
+ .replace("status.textContent='Заявка отправлена на модерацию. Товар появится в каталоге после одобрения.';", "status.textContent=result.status==='active'?'Товар опубликован и доступен в каталоге.':'Заявка отправлена на модерацию. Товар появится в каталоге после одобрения.';")
+ .replace("toast('Товар отправлен на проверку');", "toast(result.status==='active'?'Товар опубликован':'Товар отправлен на модерацию');");
+
 export default {
  async fetch(request, env) {
   const url = new URL(request.url);
