@@ -68,3 +68,16 @@ These are Cloudflare Workers, not external hosting services. Keep staging separa
 
 
 The D1 migration `migrations/20261205_telegram_bot_link_tokens.sql` adds the short-lived, one-time website-to-bot link token table. It has already been applied to the production D1 database.
+
+
+## Digital code inventory and automatic delivery
+
+The additive migration `migrations/20261206_digital_code_inventory.sql` has already been applied to the production D1 database. Run it before deploying in any fresh environment; it does not alter existing rows.
+
+The `world-tg-bot` Worker reuses the existing `DIGITAL_DATA_ENCRYPTION_KEY` secret and the existing AES-GCM sealing helpers. No new secret is required. Never expose or commit that secret. The Worker encrypts each uploaded code before writing it to D1; the plaintext is returned only to the buyer who owns the paid order.
+
+Sellers choose **Цифровой ключ** in the website or Telegram Mini App listing form and paste one code per line. New seller listings remain pending moderation. The owner can publish listings immediately. Each successful purchase atomically claims one available code, records its order ID, and credits seller/shop balances using the existing commission rules. A sold code cannot be assigned to another order. Sellers can add stock through `POST /api/products/{id}/stock` with `{ "delivery_codes": ["..."] }`.
+
+The old `roblox_account` and `telegram_account` credential-based product types are blocked for new listings and purchases. Existing rows are preserved; they are not automatically deleted or rewritten.
+
+Legacy Google/PlayStation/Roblox/Telegram account types are excluded from the public catalog and blocked for new listings and purchases. Existing database rows are preserved.
