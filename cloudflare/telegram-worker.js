@@ -1061,7 +1061,7 @@ async function paymentProviderWebhook(request,env,provider){
    if(event.type!=="invoice"||event.data?.event!=="payment_status_changed"||event.data?.payment?.status!=="paid"||!event.data?.payment?.finalizedAt)return json({ok:true,ignored:true});
    const invoice=event.data.invoice||{};
    const internalId=String(invoice.clientInvoiceId||"").replace(/^wts_/,"");
-   const result=await applyProviderPayment(env,"xrocket",String(invoice.id||""),paid.payAmount,paid.payCurrency,"paid",event,internalId);
+   const paid=event.data.payment; const result=await applyProviderPayment(env,"xrocket",String(invoice.id||""),paid.payAmount,paid.payCurrency,"paid",event,internalId);
    if(!result.found)return json({ok:false,error:"payment_not_found"},404);
    if(result.mismatch)return json({ok:false,error:"amount_or_currency_mismatch"},409);
    return json({ok:true,credited:Boolean(result.credited),duplicate:Boolean(result.duplicate)});
@@ -1172,6 +1172,9 @@ export default {
         "x-content-type-options":"nosniff",
         "referrer-policy":"no-referrer"
       }});
+    }
+    if (request.method === "GET" && ["/webhooks/telegram","/webhooks/rollypay","/webhooks/cryptobot","/webhooks/xrocket"].includes(url.pathname)) {
+      return json({ ok:true, endpoint:url.pathname, accepts:"POST", message:"Webhook endpoint is active. Payment providers must send a signed POST request." });
     }
     if (request.method === "POST" && url.pathname === "/webhooks/rollypay") return paymentProviderWebhook(request,env,"rollypay");
     if (request.method === "POST" && url.pathname === "/webhooks/cryptobot") return paymentProviderWebhook(request,env,"cryptobot");
