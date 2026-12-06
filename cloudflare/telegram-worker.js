@@ -6,6 +6,30 @@ const SITE_URL = "https://world-tg-site.worldtgshop.workers.dev/";
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 }
+
+async function digitalDeliveryCryptoKey(env) {
+  const hex=String(env.DIGITAL_DELIVERY_KEY||"").trim();
+  if(!/^[a-f0-9]{64}$/i.test(hex))throw new Error("DIGITAL_DELIVERY_KEY is not configured");
+  const raw=Uint8Array.from(hex.match(/.{2}/g),x=>parseInt(x,16));
+  return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+}
+function digitalBytesToBase64(bytes) {
+  let binary="";for(const b of bytes)binary+=String.fromCharCode(b);return btoa(binary);
+}
+function digitalBase64ToBytes(value) {
+  const binary=atob(String(value||""));return Uint8Array.from(binary,c=>c.charCodeAt(0));
+}
+async function encryptDigitalDeliveryCode(env,code) {
+  const key=await digitalDeliveryCryptoKey(env),iv=crypto.getRandomValues(new Uint8Array(12));
+  const encrypted=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(code));
+  return {ciphertext:digitalBytesToBase64(new Uint8Array(encrypted)),iv:digitalBytesToBase64(iv)};
+}
+async function decryptDigitalDeliveryCode(env,ciphertext,iv) {
+  const key=await digitalDeliveryCryptoKey(env);
+  const decrypted=await crypto.subtle.decrypt({name:"AES-GCM",iv:digitalBase64ToBytes(iv)},key,digitalBase64ToBytes(ciphertext));
+  return new TextDecoder().decode(decrypted);
+}
+
 async function tg(env, method, payload = {}) {
   if (!env.BOT_TOKEN) throw new Error("BOT_TOKEN is not configured");
   const response = await fetch("https://api.telegram.org/bot" + env.BOT_TOKEN + "/" + method, {
@@ -524,20 +548,56 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
   return reply(q.results||[]);
  }
 
+
  if(path==="/api/products/add"&&request.method==="POST"){
   if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Добавлять товары могут только продавцы."},403);
   const d=await body(),title=String(d.title||"").trim(),category=String(d.category||"").trim(),description=String(d.description||"").trim(),price=Math.round(Number(d.price)*100)/100,image=String(d.image_data||""),mime=String(d.image_mime||""),type=String(d.product_type||"standard");
   if(!title||title.length>160||!category||category.length>80||description.length>5000||!Number.isFinite(price)||price<=0||price>10000000)return reply({error:"Проверьте название, категорию и цену."},400);
-  if(!["standard","channel_customization","telegram_stars","telegram_premium","robux","roblox_account","telegram_account","digital_key"].includes(type))return reply({error:"Неизвестный тип товара."},400);
-  if(["digital_key","roblox_account","telegram_account"].includes(type))return reply({error:"Добавление цифровой выдачи временно недоступно: защита данных продавца ещё не подключена."},503);
+  if(!["standard","channel_customization","telegram_stars","telegram_premium","robux","digital_key"].includes(type))return reply({error:"Неизвестный или недоступный тип товара."},400);
+  const codes=type==="digital_key"?(Array.isArray(d.delivery_codes)?d.delivery_codes.map(x=>String(x||"").trim()).filter(Boolean):[]):[];
+  if(type==="digital_key"){
+   if(!codes.length||codes.length>500||codes.some(x=>x.length>500)||codes.reduce((n,x)=>n+x.length,0)>100000)return reply({error:"Добавьте от 1 до 500 цифровых ключей. Один ключ — не более 500 символов."},400);
+   try{await digitalDeliveryCryptoKey(env);}catch{return reply({error:"Защищённое хранилище цифровых ключей ещё не настроено. Товар не создан."},503);}
+  }
   const priceFrom=d.price_from===true||d.price_from===1||d.price_from==="true";
   const maxPrice=priceFrom?Math.round(Number(d.max_price)*100)/100:null;
   if(priceFrom&&(!Number.isFinite(maxPrice)||maxPrice<price||maxPrice>10000000))return reply({error:"Укажите максимальную цену не ниже начальной."},400);
   if(image&&(!["image/jpeg","image/png","image/webp"].includes(mime)||image.length>2800000||!/^[A-Za-z0-9+/]+={0,2}$/.test(image)))return reply({error:"Фото должно быть JPG, PNG или WebP размером до 2 МБ."},400);
   const status=user.role==="owner"?"active":"pending";
   const created=await env.DB.prepare("INSERT INTO products(title,description,price,price_from,max_price,category,subcategory,seller_id,status,product_type,private_data,image_data,image_mime) VALUES(?,?,?,?,?,?,?,?,?,?,'{}',?,?) RETURNING id").bind(title,description,price,priceFrom?1:0,maxPrice,category,String(d.subcategory||"").slice(0,100),user.telegram_id,status,type,image||null,image?mime:null).first();
-  if(user.role!=="owner")await env.DB.prepare("INSERT INTO moderation_requests(kind,requested_by,product_id,reason) VALUES('product',?,?,?)").bind(user.telegram_id,created.id,"Новый товар на модерацию").run();
-  return reply({success:true,product_id:Number(created.id),status,message:status==="active"?"Товар опубликован.":"Заявка отправлена на модерацию."});
+  if(!created?.id)return reply({error:"Не удалось создать товар."},503);
+  try{
+   const statements=[];
+   for(const code of codes){const encrypted=await encryptDigitalDeliveryCode(env,code);statements.push(env.DB.prepare("INSERT INTO digital_code_inventory(product_id,code_ciphertext,code_iv,status) VALUES(?,?,?,'available')").bind(created.id,encrypted.ciphertext,encrypted.iv));}
+   if(user.role!=="owner")statements.push(env.DB.prepare("INSERT INTO moderation_requests(kind,requested_by,product_id,reason) VALUES('product',?,?,?)").bind(user.telegram_id,created.id,"Новый товар на модерацию"));
+   if(statements.length)await env.DB.batch(statements);
+  }catch(e){
+   await env.DB.prepare("DELETE FROM digital_code_inventory WHERE product_id=?").bind(created.id).run().catch(()=>{});
+   await env.DB.prepare("DELETE FROM products WHERE id=? AND seller_id=?").bind(created.id,user.telegram_id).run().catch(()=>{});
+   console.error("digital_product_create_failed",String(e?.message||e));
+   return reply({error:"Не удалось безопасно сохранить цифровые ключи. Товар не создан."},503);
+  }
+  return reply({success:true,product_id:Number(created.id),status,stock:codes.length,message:status==="active"?"Товар опубликован.":"Заявка отправлена на модерацию."});
+ }
+ if(path.startsWith("/api/products/")&&path.endsWith("/stock")&&request.method==="POST"){
+  if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Недостаточно прав."},403);
+  const id=Number(path.split("/")[3]),d=await body();
+  if(!Number.isSafeInteger(id)||id<1)return reply({error:"Неверный товар."},400);
+  const product=await env.DB.prepare("SELECT id,seller_id,status,product_type FROM products WHERE id=?").bind(id).first();
+  if(!product)return reply({error:"Товар не найден."},404);
+  if(user.role==="seller"&&Number(product.seller_id)!==Number(user.telegram_id))return reply({error:"Можно пополнять остатки только своих товаров."},403);
+  if(product.product_type!=="digital_key"||["deleted","rejected","sold"].includes(product.status))return reply({error:"Для этого товара нельзя добавить цифровые ключи."},409);
+  const codes=Array.isArray(d.delivery_codes)?d.delivery_codes.map(x=>String(x||"").trim()).filter(Boolean):[];
+  if(!codes.length||codes.length>500||codes.some(x=>x.length>500)||codes.reduce((n,x)=>n+x.length,0)>100000)return reply({error:"Добавьте от 1 до 500 ключей. Один ключ — не более 500 символов."},400);
+  try{
+   await digitalDeliveryCryptoKey(env);
+   const statements=[];
+   for(const code of codes){const encrypted=await encryptDigitalDeliveryCode(env,code);statements.push(env.DB.prepare("INSERT INTO digital_code_inventory(product_id,code_ciphertext,code_iv,status) VALUES(?,?,?,'available')").bind(id,encrypted.ciphertext,encrypted.iv));}
+   await env.DB.batch(statements);
+   if(product.status==="sold")await env.DB.prepare("UPDATE products SET status='active' WHERE id=? AND status='sold'").bind(id).run();
+  }catch(e){console.error("digital_stock_add_failed",String(e?.message||e));return reply({error:"Не удалось безопасно пополнить склад ключей."},503);}
+  const stock=await env.DB.prepare("SELECT COUNT(*) AS available FROM digital_code_inventory WHERE product_id=? AND status='available'").bind(id).first();
+  return reply({success:true,added:codes.length,available:Number(stock?.available||0)});
  }
  if(path==="/api/products/manage"&&request.method==="GET"){
   if(!user||!["seller","admin","owner","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
@@ -885,7 +945,12 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(product.status!=="active")return reply({error:"Товар больше недоступен для покупки."},404);
   if(Number(product.seller_id)===Number(user.telegram_id))return reply({error:"Нельзя купить собственный товар."},400);
   const type=product.product_type||"standard";
-  if(["digital_key","roblox_account","telegram_account"].includes(type))return reply({error:"Автоматическая выдача этого типа товара ещё не подключена. Деньги не списаны. Обратитесь в поддержку.",delivery_unavailable:true},503);
+  if(["roblox_account","telegram_account"].includes(type))return reply({error:"Продажа и автоматическая передача учётных данных отключены. Используйте официальные подарочные карты и коды.",delivery_unavailable:true},403);
+  if(type==="digital_key"){
+   try{await digitalDeliveryCryptoKey(env);}catch{return reply({error:"Защищённая выдача цифровых ключей временно недоступна. Деньги не списаны."},503);}
+   const stock=await env.DB.prepare("SELECT id FROM digital_code_inventory WHERE product_id=? AND status='available' LIMIT 1").bind(productId).first();
+   if(!stock)return reply({error:"Цифровые ключи закончились. Попробуйте позже."},409);
+  }
   const quantity=["telegram_stars","telegram_premium","robux"].includes(type)?Number(d.quantity):1;
   if(type==="telegram_stars"&&(!Number.isInteger(quantity)||quantity<50||quantity>10000))return reply({error:"Количество Telegram Stars должно быть от 50 до 10 000."},400);
   if(type==="telegram_premium"&&![3,6,12].includes(quantity))return reply({error:"Telegram Premium доступен на 3, 6 или 12 месяцев."},400);
@@ -916,13 +981,15 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(!/^[A-Za-z0-9._:-]{8,120}$/.test(idem))idem=siteHex(crypto.getRandomValues(new Uint8Array(16)));
   const prior=await env.DB.prepare("SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?").bind(user.telegram_id,idem).first();
   if(prior?.order_id)return reply({success:true,order_id:Number(prior.order_id),total:amount,quantity,duplicate:true});
-  const buyerDetails=JSON.stringify(clean),single=["telegram_account","digital_key","roblox_account"].includes(type);
+  const buyerDetails=JSON.stringify(clean),single=["telegram_account","roblox_account"].includes(type);
   let result;
   try{
    result=await env.DB.batch([
-    env.DB.prepare("UPDATE users SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND balance>=? AND EXISTS(SELECT 1 FROM products WHERE id=? AND status='active' AND seller_id<>?)").bind(amount,user.telegram_id,amount,productId,user.telegram_id),
+    env.DB.prepare("UPDATE users SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND balance>=? AND EXISTS(SELECT 1 FROM products WHERE id=? AND status='active' AND seller_id<>?) AND (?<>'digital_key' OR EXISTS(SELECT 1 FROM digital_code_inventory WHERE product_id=? AND status='available'))").bind(amount,user.telegram_id,amount,productId,user.telegram_id,type,productId),
     env.DB.prepare("INSERT INTO orders(buyer_id,seller_id,product_id,amount,commission,status,buyer_details) SELECT ?,p.seller_id,p.id,?,?,'paid',? FROM products p WHERE p.id=? AND p.status='active' AND changes()=1 RETURNING id").bind(user.telegram_id,amount,fee,buyerDetails,productId),
     env.DB.prepare("INSERT INTO web_purchase_keys(telegram_id,idempotency_key,order_id) SELECT ?,?,last_insert_rowid() WHERE changes()=1").bind(user.telegram_id,idem),
+    env.DB.prepare("UPDATE digital_code_inventory SET status='sold',order_id=(SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?),sold_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM digital_code_inventory WHERE product_id=? AND status='available' ORDER BY id LIMIT 1) AND ?='digital_key' AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL)").bind(user.telegram_id,idem,productId,type,user.telegram_id,idem),
+    env.DB.prepare("UPDATE products SET status='sold' WHERE id=? AND product_type='digital_key' AND status='active' AND NOT EXISTS(SELECT 1 FROM digital_code_inventory WHERE product_id=? AND status='available') AND EXISTS(SELECT 1 FROM digital_code_inventory WHERE product_id=? AND order_id=(SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?))").bind(productId,productId,productId,user.telegram_id,idem),
     env.DB.prepare("UPDATE users SET seller_balance=seller_balance+?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL)").bind(sellerAmount,product.seller_id,user.telegram_id,idem),
     env.DB.prepare("INSERT INTO shop_wallet(id,balance,updated_at) SELECT 1,?,CURRENT_TIMESTAMP WHERE EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL) ON CONFLICT(id) DO UPDATE SET balance=shop_wallet.balance+excluded.balance,updated_at=CURRENT_TIMESTAMP").bind(fee,user.telegram_id,idem),
     env.DB.prepare("INSERT INTO shop_ledger(amount,kind,reference,description) SELECT ?,'commission','order_'||order_id||'_fee',? FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL").bind(fee,"Комиссия 3% по заказу",user.telegram_id,idem),
@@ -947,13 +1014,24 @@ if(path==="/api/buy"&&request.method==="POST"){
   return reply({success:true,message:"Покупка успешно оформлена.",order_id:orderId,total:amount,quantity});
  }
 
+
  if(path.startsWith("/api/orders/")&&path.endsWith("/delivery")&&request.method==="GET"){
   if(!user)return reply({error:"Необходимо войти."},401);
   const id=Number(path.split("/")[3]);
   if(!Number.isSafeInteger(id)||id<1)return reply({error:"Неверный номер заказа."},400);
-  const order=await env.DB.prepare("SELECT o.id,o.status,o.buyer_id,p.product_type FROM orders o JOIN products p ON p.id=o.product_id WHERE o.id=? AND o.buyer_id=?").bind(id,user.telegram_id).first();
+  const order=await env.DB.prepare("SELECT o.id,o.status,o.buyer_id,o.product_id,p.product_type FROM orders o JOIN products p ON p.id=o.product_id WHERE o.id=? AND o.buyer_id=?").bind(id,user.telegram_id).first();
   if(!order)return reply({error:"Заказ не найден."},404);
   if(!["paid","delivered","completed"].includes(order.status))return reply({error:"Данные заказа пока недоступны."},409);
+  if(order.product_type==="digital_key"){
+   try{
+    await digitalDeliveryCryptoKey(env);
+    const item=await env.DB.prepare("SELECT code_ciphertext,code_iv FROM digital_code_inventory WHERE order_id=? AND product_id=? AND status='sold'").bind(id,order.product_id).first();
+    if(!item)return reply({error:"Ключ для заказа не найден. Обратитесь в поддержку."},409);
+    const code=await decryptDigitalDeliveryCode(env,item.code_ciphertext,item.code_iv);
+    return reply({success:true,delivery:{type:"code",code}});
+   }catch(e){console.error("digital_delivery_failed",String(e?.message||e));return reply({error:"Не удалось расшифровать ключ. Обратитесь в поддержку."},503);}
+  }
+  if(["roblox_account","telegram_account"].includes(order.product_type))return reply({error:"Выдача учётных данных отключена. Обратитесь в поддержку для проверки заказа."},403);
   return reply({success:true,delivery:null,message:"Заказ принят продавцом. Автоматическая выдача для этого товара не настроена."});
  }
  if(path==="/api/payment/methods"&&request.method==="GET"){
