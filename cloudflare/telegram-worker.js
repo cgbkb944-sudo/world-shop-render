@@ -1119,6 +1119,15 @@ async function paymentProviderWebhook(request,env,provider){
 
 export default {
   async scheduled(controller, env, ctx) {
+    // Expire only pending payments whose own payment window has elapsed.
+    // Paid/failed/refunded records and user balances are never changed here.
+    try {
+      const expired = await env.DB.prepare("UPDATE payments SET status='expired' WHERE status='pending' AND expires_at IS NOT NULL AND expires_at<=CURRENT_TIMESTAMP").run();
+      const count = Number(expired?.meta?.changes || 0);
+      if (count > 0) console.log("expired_payments_marked", count);
+    } catch (error) {
+      console.error("payment_expiry_cleanup_failed", String(error?.message || error));
+    }
     if(!env.BOT_TOKEN||!env.TELEGRAM_WEBHOOK_SECRET)return;
     try {
       const expectedUrl="https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
