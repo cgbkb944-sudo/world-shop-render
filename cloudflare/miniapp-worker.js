@@ -83,7 +83,7 @@ export default {
    }
   }
   if (url.pathname.startsWith("/api/") || url.pathname === "/health" || url.pathname.startsWith("/health/")) {
-   const target = new URL(url.pathname + url.search, BACKEND);
+   const target = new URL(url.pathname + url.search, "https://world-tg-bot.internal");
    const headers = new Headers(request.headers);
    headers.delete("host");
    headers.set("x-forwarded-host", url.host);
