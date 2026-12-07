@@ -38,7 +38,7 @@ export default {
     const paymentReturn = url.pathname.startsWith("/profile") && Boolean(url.searchParams.get("payment"));
     const body = request.method === "HEAD" ? null : page(paymentReturn);
     return new Response(body, {
-      status: 410,
+      status: paymentReturn ? 200 : 410,
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" }
     });
   }
