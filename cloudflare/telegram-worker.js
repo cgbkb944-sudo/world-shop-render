@@ -577,7 +577,7 @@ if(path.startsWith("/api/products/")&&path.endsWith("/stock")&&request.method===
 
 if(path==="/api/products/manage"&&request.method==="GET"){
   if(!user||!["seller","admin","owner","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
-  const own=user.role==="seller";
+  const own=user.role==="seller"||(user.role==="owner"&&url.searchParams.get("mine")==="1");
   const q=await env.DB.prepare("SELECT p.id,p.title,p.description,p.price,p.category,p.subcategory,p.product_type,(p.image_data IS NOT NULL) AS has_image,p.status,p.created_at,COALESCE(u.display_name,u.username,'Продавец') AS seller_name,(SELECT COUNT(*) FROM digital_code_inventory di WHERE di.product_id=p.id AND di.status='available') AS digital_stock FROM products p JOIN users u ON u.telegram_id=p.seller_id "+(own?"WHERE p.seller_id=? ":"")+"ORDER BY p.created_at DESC LIMIT 200").bind(...(own?[user.telegram_id]:[])).all();
   return reply(q.results||[]);
  }
