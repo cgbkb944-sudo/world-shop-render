@@ -1156,7 +1156,7 @@ export default {
       "/telegram/webhook": "/webhooks/telegram"
     };
     const path = webhookAliases[normalizedPath] || normalizedPath;
-    if (path.startsWith("/api/")) { try { return await siteApi(request, env); } catch (e) { console.error("site_api_error", String(e?.message || e)); return json({error:"Ошибка базы данных. Попробуйте позже."}, 500); } }
+    if (path.startsWith("/api/") || path === "/health/payments") { try { return await siteApi(request, env); } catch (e) { console.error("site_api_error", String(e?.message || e)); return json({error:"Ошибка базы данных. Попробуйте позже."}, 500); } }
     if ((request.method === "GET" || request.method === "HEAD") && (path === "/health" || path === "/health.json")) {
       let db = false, counts = {};
       try {
