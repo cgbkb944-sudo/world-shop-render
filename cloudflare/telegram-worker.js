@@ -270,6 +270,22 @@ async function handleMessage(env, message) {
     }
     if(command==="/apply"||(command==="/start"&&/^apply$/i.test(text.split(/\s+/)[1]||""))){await createSellerApplicationLink(env,id,chatId);return;}
     if (command === "/start" || command === "/shop") {
+      try {
+        await tg(env, "setChatMenuButton", { chat_id: chatId, menu_button: { type: "web_app", text: "Магазин", web_app: { url: APP_URL } } });
+        await tg(env, "setMyCommands", { scope: { type: "chat", chat_id: chatId }, commands: [
+          { command: "start", description: "Главное меню WORLD TG SHOP" },
+          { command: "shop", description: "Открыть магазин" },
+          { command: "profile", description: "Профиль и оба баланса" },
+          { command: "balance", description: "Проверить баланс" },
+          { command: "orders", description: "Мои заказы" },
+          { command: "help", description: "Помощь" },
+          { command: "support", description: "Поддержка" },
+          { command: "apply", description: "Заявка продавца" },
+          { command: "promo", description: "Активировать промокод" }
+        ] });
+      } catch (menuError) {
+        console.warn("telegram_miniapp_menu_refresh_failed", String(menuError?.message || menuError));
+      }
       const first = String(message.from.first_name || "").slice(0, 60);
       const setting = await env.DB.prepare("SELECT setting_value FROM bot_settings WHERE setting_key='welcome_text'").first();
       const greeting = setting?.setting_value ? setting.setting_value.replace(/\{name\}/g, first || "друг") :
