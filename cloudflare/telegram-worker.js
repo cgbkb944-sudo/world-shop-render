@@ -38,8 +38,8 @@ function homeMarkup() {
     [{ text: "🚀 ОТКРЫТЬ МАГАЗИН", web_app: { url: APP_URL } }],
     [{ text: "🛍 Каталог", callback_data: "bot:catalog" }, { text: "📦 Заказы", callback_data: "bot:orders" }],
     [{ text: "💳 Баланс", callback_data: "bot:balance" }, { text: "👤 Мой профиль", callback_data: "bot:profile" }],
-    [{ text: "⚡ Пополнить", callback_data: "bot:topup" }, { text: "🎧 Поддержка", callback_data: "bot:support" }],
-    [{ text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
+    [{ text: "⚡ Пополнить", callback_data: "bot:topup" }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
+    [{ text: "🎧 Поддержка", callback_data: "bot:support" }, { text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
     [{ text: "✨ Как это работает", callback_data: "bot:help" }]
   ] };
 }
@@ -98,6 +98,34 @@ async function profileText(env, id) {
     "\n\n💳 Баланс покупателя: " + Number(u.balance || 0).toFixed(2) + " ₽" +
     "\n🏪 Баланс продавца: " + Number(u.seller_balance || 0).toFixed(2) + " ₽";
 }
+async function latestPromoRedemption(env,userId) {
+  return env.DB.prepare("SELECT created_at,datetime(created_at,'+24 hours') AS available_at FROM promo_redemptions WHERE user_id=? AND created_at>=datetime('now','-24 hours') ORDER BY created_at DESC LIMIT 1").bind(userId).first();
+}
+function promoCooldownMessage() {
+  return "С этого Telegram-аккаунта уже активировали промокод за последние 24 часа. Следующий промокод можно будет использовать после окончания этого периода.";
+}
+async function redeemTopupPromo(env,userId,rawCode) {
+  const code=String(rawCode||"").trim().toUpperCase();
+  if(!/^[A-Z0-9-]{4,40}$/.test(code))return {ok:false,status:400,error:"Введите команду в формате /promo КОД."};
+  const promo=await env.DB.prepare("SELECT * FROM promo_codes WHERE code=? AND is_active=1").bind(code).first();
+  if(!promo)return {ok:false,status:400,error:"Промокод не найден или отключён."};
+  if(promo.promo_type!=="topup")return {ok:false,status:400,error:"Этот промокод предназначен для скидки при покупке, а не для пополнения баланса."};
+  if(promo.expires_at&&Date.parse(promo.expires_at)<=Date.now())return {ok:false,status:400,error:"Срок действия промокода истёк."};
+  if(Number(promo.uses_count)>=Number(promo.max_uses))return {ok:false,status:400,error:"Лимит активаций исчерпан."};
+  if(await latestPromoRedemption(env,userId))return {ok:false,status:429,error:promoCooldownMessage()};
+  const result=await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO promo_redemptions(promo_id,user_id,reward_amount) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM promo_codes WHERE id=? AND is_active=1 AND uses_count<max_uses AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)) AND NOT EXISTS(SELECT 1 FROM promo_redemptions WHERE user_id=? AND created_at>=datetime('now','-24 hours'))").bind(promo.id,userId,promo.value,promo.id,userId),
+    env.DB.prepare("UPDATE users SET balance=balance+?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND changes()=1").bind(promo.value,userId),
+    env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,?,'topup','promo_'||?||'_'||?,'Пополнение баланса по промокоду '||? WHERE changes()=1").bind(userId,promo.value,promo.id,userId,code),
+    env.DB.prepare("UPDATE promo_codes SET uses_count=uses_count+1 WHERE id=? AND EXISTS(SELECT 1 FROM promo_redemptions WHERE promo_id=? AND user_id=?) AND uses_count<max_uses AND changes()=1").bind(promo.id,promo.id,userId)
+  ]);
+  if(!Number(result?.[0]?.meta?.changes||0)){
+    if(await latestPromoRedemption(env,userId))return {ok:false,status:429,error:promoCooldownMessage()};
+    return {ok:false,status:409,error:"Промокод уже использован или лимит активаций исчерпан."};
+  }
+  const amount=Number(promo.value);
+  return {ok:true,amount,message:"На баланс начислено "+amount.toFixed(2)+" ₽."};
+}
 async function screen(env, action, id) {
   if (action === "home") return { text: "✨ WORLD TG SHOP\n\nТвой цифровой магазин прямо в Telegram.\n\nВыбирай товары, следи за заказами и управляй балансом в одном месте.", markup: homeMarkup() };
   if (action === "profile") return { text: await profileText(env, id), markup: { inline_keyboard: [
@@ -154,11 +182,14 @@ async function screen(env, action, id) {
     [{ text: "💳 Перейти к пополнению", web_app: { url: APP_URL } }],
     [{ text: "⬅️ К балансу", callback_data: "bot:balance" }]
   ] } };
+  if (action === "promo") return { text: "🎟 АКТИВАЦИЯ ПРОМОКОДА\n\nОтправьте команду в таком формате:\n/promo ВАШ_КОД\n\nОдин Telegram-аккаунт может активировать только один промокод за 24 часа. Промокоды на скидку при покупке вводятся при оформлении заказа.", markup: { inline_keyboard: [
+    [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
+  ] } };
   if (action === "support") return { text: "🆘 ПОДДЕРЖКА\n\nНапишите сюда сообщение с описанием проблемы. Укажите номер заказа или платежа, если он есть. Также можно открыть поддержку в приложении.", markup: { inline_keyboard: [
     [{ text: "💬 Открыть поддержку", web_app: { url: APP_URL } }],
     [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
   ] } };
-  return { text: "ℹ️ ПОМОЩЬ WORLD TG SHOP\n\n🛍 Каталог — доступные товары.\n💳 Баланс — баланс и история.\n➕ Пополнение — способы оплаты.\n📦 Заказы — последние покупки.\n👤 Профиль — ваши данные.\n🆘 Поддержка — помощь по оплате и заказам.", markup: homeMarkup() };
+  return { text: "ℹ️ ПОМОЩЬ WORLD TG SHOP\n\n🛍 Каталог — доступные товары.\n💳 Баланс — баланс и история.\n➕ Пополнение — способы оплаты.\n🎟 Промокод — команда /promo КОД (один раз в 24 часа).\n📦 Заказы — последние покупки.\n👤 Профиль — ваши данные.\n🆘 Поддержка — помощь по оплате и заказам.", markup: homeMarkup() };
 }
 async function editOrSend(env, query, result) {
   try {
@@ -213,6 +244,14 @@ async function handleMessage(env, message) {
   const command = (text.split(/\s+/)[0] || "").split("@")[0].toLowerCase();
   if(command==="/reply"){const parts=text.split(/\s+/),ticketId=Number(parts[1]),answer=parts.slice(2).join(" ").trim();if(String(id)!==OWNER_ID){await send(env,chatId,"Эта команда доступна только владельцу магазина.");return;}if(!Number.isSafeInteger(ticketId)||ticketId<1||!answer){await send(env,chatId,"Формат: /reply НОМЕР_ОБРАЩЕНИЯ текст ответа");return;}const t=await env.DB.prepare("SELECT id,user_id FROM support_tickets WHERE id=?").bind(ticketId).first();if(!t){await send(env,chatId,"Обращение не найдено.");return;}await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'owner',?)").bind(ticketId,id,answer.slice(0,4000)).run();await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run();await send(env,t.user_id,"💬 Ответ поддержки по обращению #"+ticketId+":\n\n"+answer.slice(0,3900),homeMarkup());await send(env,chatId,"✅ Ответ отправлен и сохранён в Mini App.");return;}
   if(["/sellerapps","/sellerapprove","/sellerreject"].includes(command)){await handleSellerAdminCommand(env,chatId,id,command,text);return;}
+  if(command==="/promo"){
+    if(!(await requireMembership(env,id,chatId)))return;
+    const code=text.split(/\s+/)[1]||"";
+    if(!code){await send(env,chatId,"🎟 Чтобы активировать промокод, отправьте:\n/promo ВАШ_КОД\n\nОдин аккаунт может активировать один промокод за 24 часа.",homeMarkup());return;}
+    const result=await redeemTopupPromo(env,id,code);
+    await send(env,chatId,result.ok?"✅ "+result.message:"⚠️ "+result.error,homeMarkup());
+    return;
+  }
   if (["/start", "/shop", "/help", "/balance", "/profile", "/orders", "/support", "/apply"].includes(command)) {
     if (!(await requireMembership(env, id, chatId))) return;
     const startArg=command==="/start"?(text.split(/\s+/)[1]||""):"";
@@ -274,7 +313,7 @@ async function handleCallback(env, query) {
     return;
   }
   if(action==="apply"){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Готовим персональную ссылку…"});await createSellerApplicationLink(env,id,chatId);return;}
-  const allowed = ["home", "profile", "balance", "catalog", "topup", "history", "help", "support", "orders", "unavailable"];
+  const allowed = ["home", "profile", "balance", "catalog", "topup", "promo", "history", "help", "support", "orders", "unavailable"];
   if (!allowed.includes(action) && !action.startsWith("product:")) {
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Неизвестный раздел." });
     return;
@@ -299,7 +338,7 @@ async function setupWebhook(request, env, url) {
     { command: "balance", description: "Проверить баланс" },
     { command: "orders", description: "Мои заказы" },
     { command: "help", description: "Помощь" },
-    { command: "support", description: "Поддержка" }, { command: "apply", description: "Заявка продавца" }
+    { command: "support", description: "Поддержка" }, { command: "apply", description: "Заявка продавца" }, { command: "promo", description: "Активировать промокод" }
   ] });
   return json({ ok: true, webhook: hookUrl });
 }
@@ -467,22 +506,10 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
  }
  if(path==="/api/promos/redeem"&&request.method==="POST"){
   if(!user)return reply({error:"Необходимо войти."},401);
-  const d=await body(),code=String(d.code||"").trim().toUpperCase();
-  if(!/^[A-Z0-9-]{4,40}$/.test(code))return reply({error:"Введите корректный промокод."},400);
-  const promo=await env.DB.prepare("SELECT * FROM promo_codes WHERE code=? AND is_active=1").bind(code).first();
-  if(!promo)return reply({error:"Промокод не найден или отключён."},400);
-  if(promo.promo_type!=="topup")return reply({error:"Этот промокод предназначен для скидки при покупке."},400);
-  if(promo.expires_at&&Date.parse(promo.expires_at)<=Date.now())return reply({error:"Срок действия промокода истёк."},400);
-  if(Number(promo.uses_count)>=Number(promo.max_uses))return reply({error:"Лимит активаций исчерпан."},400);
-  const result=await env.DB.batch([
-   env.DB.prepare("INSERT OR IGNORE INTO promo_redemptions(promo_id,user_id,reward_amount) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM promo_codes WHERE id=? AND is_active=1 AND uses_count<max_uses AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP))").bind(promo.id,user.telegram_id,promo.value,promo.id),
-   env.DB.prepare("UPDATE users SET balance=balance+?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND changes()=1").bind(promo.value,user.telegram_id),
-   env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,?,'topup','promo_'||?||'_'||?,'Пополнение баланса по промокоду '||? WHERE changes()=1").bind(user.telegram_id,promo.value,promo.id,user.telegram_id,code),
-   env.DB.prepare("UPDATE promo_codes SET uses_count=uses_count+1 WHERE id=? AND EXISTS(SELECT 1 FROM promo_redemptions WHERE promo_id=? AND user_id=?) AND uses_count<max_uses AND changes()=1").bind(promo.id,promo.id,user.telegram_id)
-  ]);
-  if(!Number(result?.[0]?.meta?.changes||0))return reply({error:"Вы уже использовали этот промокод или лимит активаций исчерпан."},400);
-  const amount=Number(promo.value);
-  return reply({success:true,amount,message:"На баланс начислено "+amount.toFixed(2)+" ₽."});
+  const d=await body();
+  const result=await redeemTopupPromo(env,user.telegram_id,d.code);
+  if(!result.ok)return reply({error:result.error},result.status||400);
+  return reply({success:true,amount:result.amount,message:result.message});
  }
  if(path==="/api/key/activate"&&request.method==="POST"){
   if(!user)return reply({error:"Необходимо войти."},401);
@@ -943,7 +970,7 @@ if(path==="/api/buy"&&request.method==="POST"){
   }
   const premiumPrice=({3:1143.68,6:1470.45,12:2614.13})[quantity];const originalAmount=type==="telegram_premium"&&Number(product.seller_id)===8127900151?premiumPrice:Math.round(Number(product.price)*quantity*100)/100;
   if(!Number.isFinite(originalAmount)||originalAmount<=0||originalAmount>1e7)return reply({error:"Некорректная стоимость заказа."},400);
-  const promoCode=String(d.promo_code||"").trim().toUpperCase();let promoRecord=null,promoDiscount=0;if(promoCode){if(!/^[A-Z0-9-]{4,40}$/.test(promoCode))return reply({error:"Проверьте промокод."},400);promoRecord=await env.DB.prepare("SELECT id,code,promo_type,value,max_uses,uses_count,expires_at,is_active FROM promo_codes WHERE code=? AND is_active=1").bind(promoCode).first();if(!promoRecord)return reply({error:"Промокод не найден или отключён."},400);if(!["discount_fixed","discount_percent"].includes(promoRecord.promo_type))return reply({error:"Этот промокод предназначен для пополнения баланса, а не для покупки."},400);if(promoRecord.expires_at&&Date.parse(promoRecord.expires_at)<=Date.now())return reply({error:"Срок действия промокода истёк."},400);if(Number(promoRecord.uses_count)>=Number(promoRecord.max_uses))return reply({error:"Лимит активаций промокода исчерпан."},400);const used=await env.DB.prepare("SELECT 1 AS used FROM promo_redemptions WHERE promo_id=? AND user_id=?").bind(promoRecord.id,user.telegram_id).first();if(used)return reply({error:"Вы уже использовали этот промокод."},400);promoDiscount=promoRecord.promo_type==="discount_percent"?Math.round(originalAmount*Number(promoRecord.value))/100:Math.round(Number(promoRecord.value)*100)/100;promoDiscount=Math.min(promoDiscount,Math.max(0,originalAmount-0.01));}const amount=Math.round((originalAmount-promoDiscount)*100)/100,fee=Math.round(amount*3)/100,sellerAmount=Math.round((amount-fee)*100)/100;
+  const promoCode=String(d.promo_code||"").trim().toUpperCase();let promoRecord=null,promoDiscount=0;if(promoCode){if(!/^[A-Z0-9-]{4,40}$/.test(promoCode))return reply({error:"Проверьте промокод."},400);promoRecord=await env.DB.prepare("SELECT id,code,promo_type,value,max_uses,uses_count,expires_at,is_active FROM promo_codes WHERE code=? AND is_active=1").bind(promoCode).first();if(!promoRecord)return reply({error:"Промокод не найден или отключён."},400);if(!["discount_fixed","discount_percent"].includes(promoRecord.promo_type))return reply({error:"Этот промокод предназначен для пополнения баланса, а не для покупки."},400);if(promoRecord.expires_at&&Date.parse(promoRecord.expires_at)<=Date.now())return reply({error:"Срок действия промокода истёк."},400);if(Number(promoRecord.uses_count)>=Number(promoRecord.max_uses))return reply({error:"Лимит активаций промокода исчерпан."},400);if(await latestPromoRedemption(env,user.telegram_id))return reply({error:promoCooldownMessage()},429);const used=await env.DB.prepare("SELECT 1 AS used FROM promo_redemptions WHERE promo_id=? AND user_id=?").bind(promoRecord.id,user.telegram_id).first();if(used)return reply({error:"Вы уже использовали этот промокод."},400);promoDiscount=promoRecord.promo_type==="discount_percent"?Math.round(originalAmount*Number(promoRecord.value))/100:Math.round(Number(promoRecord.value)*100)/100;promoDiscount=Math.min(promoDiscount,Math.max(0,originalAmount-0.01));}const amount=Math.round((originalAmount-promoDiscount)*100)/100,fee=Math.round(amount*3)/100,sellerAmount=Math.round((amount-fee)*100)/100;
   let idem=String(request.headers.get("idempotency-key")||"").trim();
   if(!/^[A-Za-z0-9._:-]{8,120}$/.test(idem))idem=siteHex(crypto.getRandomValues(new Uint8Array(16)));
   const prior=await env.DB.prepare("SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?").bind(user.telegram_id,idem).first();
@@ -952,7 +979,7 @@ if(path==="/api/buy"&&request.method==="POST"){
   let result;
   try{
    result=await env.DB.batch([
-    env.DB.prepare("UPDATE users SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND balance>=? AND EXISTS(SELECT 1 FROM products WHERE id=? AND status='active' AND seller_id<>?) AND (?<>'digital_key' OR EXISTS(SELECT 1 FROM digital_code_inventory WHERE product_id=? AND status='available')) AND (?='' OR EXISTS(SELECT 1 FROM promo_codes pc WHERE pc.code=? AND pc.is_active=1 AND pc.promo_type IN ('discount_fixed','discount_percent') AND pc.uses_count<pc.max_uses AND (pc.expires_at IS NULL OR pc.expires_at>CURRENT_TIMESTAMP) AND NOT EXISTS(SELECT 1 FROM promo_redemptions pr WHERE pr.promo_id=pc.id AND pr.user_id=?)))").bind(amount,user.telegram_id,amount,productId,user.telegram_id,type,productId,promoCode,promoCode,user.telegram_id),
+    env.DB.prepare("UPDATE users SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND balance>=? AND EXISTS(SELECT 1 FROM products WHERE id=? AND status='active' AND seller_id<>?) AND (?<>'digital_key' OR EXISTS(SELECT 1 FROM digital_code_inventory WHERE product_id=? AND status='available')) AND (?='' OR EXISTS(SELECT 1 FROM promo_codes pc WHERE pc.code=? AND pc.is_active=1 AND pc.promo_type IN ('discount_fixed','discount_percent') AND pc.uses_count<pc.max_uses AND (pc.expires_at IS NULL OR pc.expires_at>CURRENT_TIMESTAMP) AND NOT EXISTS(SELECT 1 FROM promo_redemptions pr WHERE pr.promo_id=pc.id AND pr.user_id=?) AND NOT EXISTS(SELECT 1 FROM promo_redemptions pr24 WHERE pr24.user_id=? AND pr24.created_at>=datetime('now','-24 hours'))))").bind(amount,user.telegram_id,amount,productId,user.telegram_id,type,productId,promoCode,promoCode,user.telegram_id,user.telegram_id),
     env.DB.prepare("INSERT INTO orders(buyer_id,seller_id,product_id,amount,commission,status,buyer_details) SELECT ?,p.seller_id,p.id,?,?,'paid',? FROM products p WHERE p.id=? AND p.status='active' AND changes()=1 RETURNING id").bind(user.telegram_id,amount,fee,buyerDetails,productId),
     env.DB.prepare("INSERT INTO web_purchase_keys(telegram_id,idempotency_key,order_id) SELECT ?,?,last_insert_rowid() WHERE changes()=1").bind(user.telegram_id,idem),
     env.DB.prepare("INSERT OR IGNORE INTO promo_redemptions(promo_id,user_id,reward_amount) SELECT ?,?,? WHERE ?<>'' AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL)").bind(promoRecord?.id||0,user.telegram_id,promoDiscount,promoCode,user.telegram_id,idem),
@@ -969,8 +996,9 @@ if(path==="/api/buy"&&request.method==="POST"){
   const saved=await env.DB.prepare("SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?").bind(user.telegram_id,idem).first();
   const orderId=Number(saved?.order_id||0);
   if(!orderId){
+   if(promoCode&&await latestPromoRedemption(env,user.telegram_id))return reply({error:promoCooldownMessage()},429);
    const fresh=await env.DB.prepare("SELECT balance FROM users WHERE telegram_id=?").bind(user.telegram_id).first();
-   return reply({error:Number(fresh?.balance||0)<amount?"Недостаточно средств на балансе.":"Товар уже недоступен. Обновите каталог."},400);
+   return reply({error:Number(fresh?.balance||0)<amount?"Недостаточно средств на балансе.":"Товар уже недоступен или промокод уже применён. Обновите каталог."},400);
   }
   const info=Object.entries(clean).map(([k,v])=>k+": "+String(v)).join("; ")||"Не требуются";
   let giftDelivery="";if(autoGiftCard)giftDelivery="\n\n🎁 ПОДАРОЧНАЯ КАРТА\nНоминал: "+autoGiftCard.denomination+"\nРегион: "+autoGiftCard.region+"\nКод: "+autoGiftCard.code;
@@ -1135,7 +1163,7 @@ export default {
       const expectedUrl="https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
       const current=await tg(env,"getWebhookInfo");
       if(current.url!==expectedUrl) await tg(env,"setWebhook",{url:expectedUrl,secret_token:env.TELEGRAM_WEBHOOK_SECRET,allowed_updates:["message","callback_query","pre_checkout_query"],drop_pending_updates:false});
-      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"}]});
+      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"},{command:"promo",description:"Активировать промокод"}]});
     } catch(error) { console.error("webhook_scheduled_setup_failed",String(error?.message||error)); }
   },
   async fetch(request, env) {
@@ -1187,7 +1215,7 @@ export default {
             { command: "orders", description: "Мои заказы" },
             { command: "help", description: "Помощь" },
             { command: "support", description: "Поддержка" },
-            { command: "apply", description: "Заявка продавца" }
+            { command: "apply", description: "Заявка продавца" }, { command: "promo", description: "Активировать промокод" }
           ] });
           webhookInfo = {
             url: current.url || "",
