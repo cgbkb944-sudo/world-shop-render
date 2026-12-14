@@ -248,7 +248,8 @@ async function sendDocument(env, chatId, filename, content, caption) {
   return result.result;
 }
 function csvCell(value) {
-  const s = value === null || value === undefined ? "" : String(value);
+  let s = value === null || value === undefined ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return '"' + s.replace(/"/g, '""') + '"';
 }
 async function exportUsersCsv(env, chatId, actorId) {
@@ -257,43 +258,61 @@ async function exportUsersCsv(env, chatId, actorId) {
     await send(env, chatId, "⛔ Выгрузка доступна только владельцу и администраторам.");
     return;
   }
+  await send(env, chatId, "⏳ Формирую защищённую выгрузку пользователей и истории покупок. Это может занять некоторое время.");
   const header = ["Telegram ID","Username","Роль","Баланс покупателя (RUB)","Баланс продавца (RUB)","Дата запуска бота","ID заказа","Товар","Сумма заказа (RUB)","Статус заказа","Дата заказа"];
-  const rows = [header.map(csvCell).join(",")];
-  let offset = 0, exportedRows = 0;
-  const pageSize = 1000;
-  while (true) {
-    const page = await env.DB.prepare(
-      "SELECT u.telegram_id,u.username,u.role,u.balance,u.seller_balance,u.bot_started_at," +
-      "o.id AS order_id,p.title AS product_title,o.amount AS order_amount,o.status AS order_status,o.created_at AS order_created_at " +
-      "FROM users u LEFT JOIN orders o ON o.buyer_id=u.telegram_id LEFT JOIN products p ON p.id=o.product_id " +
-      "ORDER BY u.telegram_id ASC,o.created_at DESC,o.id DESC LIMIT ? OFFSET ?"
-    ).bind(pageSize, offset).all();
-    const items = page.results || [];
-    if (!items.length) break;
-    for (const u of items) {
-      rows.push([
-        u.telegram_id,u.username ? "@" + u.username : "",u.role,
-        Number(u.balance || 0).toFixed(2),Number(u.seller_balance || 0).toFixed(2),u.bot_started_at,
-        u.order_id,u.product_title,u.order_amount === null || u.order_amount === undefined ? "" : Number(u.order_amount).toFixed(2),
-        u.order_status,u.order_created_at
-      ].map(csvCell).join(","));
-      exportedRows++;
-    }
-    offset += items.length;
-    if (items.length < pageSize) break;
-  }
-  const csv = "\uFEFF" + rows.join("\r\n");
-  const bytes = new TextEncoder().encode(csv).length;
-  if (bytes > 45 * 1024 * 1024) {
-    await send(env, chatId, "Выгрузка получилась больше лимита одного файла Telegram (45 МБ). Данные не отправлены. Нужна выгрузка несколькими файлами по частям.");
-    return;
-  }
+  const headerLine = header.map(csvCell).join(",");
+  const encoder = new TextEncoder();
+  const maxChunkBytes = 8 * 1024 * 1024;
+  let chunk = [headerLine], chunkBytes = encoder.encode(headerLine).length + 3;
+  let offset = 0, exportedRows = 0, exportedUsers = 0, lastUserId = null, part = 0;
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  await sendDocument(env, chatId, "world-tg-shop-users-" + stamp + ".csv", csv,
-    "🔐 Полная выгрузка WORLD TG SHOP\nСтрок с пользователями/заказами: " + exportedRows +
-    "\nЗапросил администратор ID: " + actorId +
-    "\nФайл содержит Telegram ID, username, роль, балансы и историю заказов.");
-  console.info("admin_user_export_completed", JSON.stringify({ actor_id: String(actorId), rows: exportedRows, bytes }));
+  async function flush() {
+    if (chunk.length <= 1) return;
+    part++;
+    const csv = "\uFEFF" + chunk.join("\r\n");
+    await sendDocument(env, chatId, "world-tg-shop-users-" + stamp + "-part-" + String(part).padStart(3,"0") + ".csv", csv,
+      "🔐 Выгрузка WORLD TG SHOP · часть " + part + "\nСодержит Telegram ID, username, роли, балансы и историю заказов.");
+    chunk = [headerLine];
+    chunkBytes = encoder.encode(headerLine).length + 3;
+  }
+  try {
+    const pageSize = 1000;
+    while (true) {
+      const page = await env.DB.prepare(
+        "SELECT u.telegram_id,u.username,u.role,u.balance,u.seller_balance,u.bot_started_at," +
+        "o.id AS order_id,p.title AS product_title,o.amount AS order_amount,o.status AS order_status,o.created_at AS order_created_at " +
+        "FROM users u LEFT JOIN orders o ON o.buyer_id=u.telegram_id LEFT JOIN products p ON p.id=o.product_id " +
+        "ORDER BY u.telegram_id ASC,o.created_at DESC,o.id DESC LIMIT ? OFFSET ?"
+      ).bind(pageSize, offset).all();
+      const items = page.results || [];
+      if (!items.length) break;
+      for (const u of items) {
+        const row = [
+          u.telegram_id,u.username ? "@" + u.username : "",u.role,
+          Number(u.balance || 0).toFixed(2),Number(u.seller_balance || 0).toFixed(2),u.bot_started_at,
+          u.order_id,u.product_title,u.order_amount === null || u.order_amount === undefined ? "" : Number(u.order_amount).toFixed(2),
+          u.order_status,u.order_created_at
+        ].map(csvCell).join(",");
+        const rowBytes = encoder.encode(row).length + 2;
+        if (chunkBytes + rowBytes > maxChunkBytes) await flush();
+        chunk.push(row);
+        chunkBytes += rowBytes;
+        exportedRows++;
+        if (String(u.telegram_id) !== lastUserId) {
+          exportedUsers++;
+          lastUserId = String(u.telegram_id);
+        }
+      }
+      offset += items.length;
+      if (items.length < pageSize) break;
+    }
+    await flush();
+    await send(env, chatId, "✅ Выгрузка завершена.\nПользователей: " + exportedUsers + "\nСтрок пользователей/заказов: " + exportedRows + "\nФайлов: " + part + "\n\nФайлы отправлены выше.");
+    console.info("admin_user_export_completed", JSON.stringify({ actor_id: String(actorId), users: exportedUsers, rows: exportedRows, parts: part }));
+  } catch (error) {
+    console.error("admin_user_export_failed", String(error?.message || error));
+    await send(env, chatId, "⚠️ Не удалось полностью сформировать выгрузку. Проверьте журналы Worker; неполный экспорт не считается успешным.");
+  }
 }
 async function handleMessage(env, message) {
   if (!message.from || !message.chat) return;
