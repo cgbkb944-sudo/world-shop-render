@@ -777,15 +777,16 @@ function loadAdminStats() {
 async function loadPaymentReadiness(){
  const box=document.getElementById('payment-readiness');
  try{
-  const status=await fetch('/health/payments').then(r=>r.json());
-  paymentReadiness=status;
+  const status=await fetch('/health/payments',{cache:'no-store'}).then(r=>r.json());
+  const providers=status.providers||status;
+  paymentReadiness=providers;
   const names={cryptobot:'CryptoBot',owner_transfer:'Перевод на карту владельцу',direct_transfer:'TON / USDT',telegram_stars:'Telegram Stars',sbp:'СБП (RollyPay)',crypto:'Криптовалюта (RollyPay)'};
-  const ready=Object.keys(names).filter(k=>status[k]);
+  const ready=['cryptobot','sbp','crypto'].filter(k=>Boolean(providers[k]));
   Object.keys(names).forEach(k=>{
    const el=document.getElementById('method-'+k);if(!el)return;
-   el.classList.toggle('unavailable',!status[k]);el.title=status[k]?'Доступно':'Не настроено на сервере';
+   const available=Boolean(providers[k]);el.classList.toggle('unavailable',!available);el.title=available?'Доступно':'Не настроено на сервере';
   });
-  if(!status[selectedPaymentMethod]&&ready.length){selectedPaymentMethod=ready[0];const el=document.getElementById('method-'+selectedPaymentMethod);document.querySelectorAll('.pay-method-item').forEach(x=>x.classList.remove('selected'));el?.classList.add('selected');document.getElementById('directAssetWrap').classList.toggle('hidden',selectedPaymentMethod!=='direct_transfer');}
+  if(!providers[selectedPaymentMethod]&&ready.length){selectedPaymentMethod=ready[0];const el=document.getElementById('method-'+selectedPaymentMethod);document.querySelectorAll('.pay-method-item').forEach(x=>x.classList.remove('selected'));el?.classList.add('selected');document.getElementById('directAssetWrap').classList.toggle('hidden',selectedPaymentMethod!=='direct_transfer');}
   if(box){
   if(ready.length){
    const missing=Object.entries(status.missing||{}).filter(([k,v])=>v?.length).map(([k,v])=>names[k]+': '+v.join(', '));
