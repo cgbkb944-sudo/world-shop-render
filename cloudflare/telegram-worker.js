@@ -411,6 +411,7 @@ async function processBroadcastBatch(env,chatId,id){
  for(const recipient of recipients){
   try{await tg(env,"sendMessage",{chat_id:recipient.telegram_id,text:d.text,...(d.entities?.length?{entities:d.entities}:{}),disable_web_page_preview:true});d.sent++;}
   catch{d.failed++;}
+  await new Promise(resolve=>setTimeout(resolve,40));
  }
  d.offset=offset+recipients.length;d.status="running";await putBotSetting(env,"broadcast_draft_"+id,JSON.stringify(d));
  const more=recipients.length===limit;
