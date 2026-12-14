@@ -449,7 +449,7 @@ async function handleMessage(env, message) {
   if(command==="/broadcast"||command==="/discount"){await startBroadcastDraft(env,chatId,id,command==="/broadcast"?"broadcast":"discount");return;}
   if(command==="/clearwelcome"||command==="/setemojis"||command==="/clearemojis"||command==="/setwelcome"){
    if(String(id)!==OWNER_ID){await send(env,chatId,"⛔ Настройки приветствия доступны только владельцу.");return;}
-   if(command==="/clearwelcome"){await deleteBotSetting(env,"welcome_text");await deleteBotSetting(env,"welcome_sticker_id");await send(env,chatId,"✅ Приветственный текст и стикер удалены.");return;}
+   if(command==="/clearwelcome"){await deleteBotSetting(env,"welcome_sticker_id");await send(env,chatId,"✅ Приветственный стикер удалён. Текст приветствия сохранён.");return;}
    if(command==="/clearemojis"){await deleteBotSetting(env,"welcome_emojis");await send(env,chatId,"✅ Сохранённые Premium Emoji очищены.");return;}
    if(command==="/setemojis"){
     const src=message.reply_to_message,emojiText=String(src?.text||src?.caption||"");
