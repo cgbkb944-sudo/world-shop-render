@@ -371,7 +371,7 @@ function renderProducts(products) {
                 <div class="mini-product-art art-${escapeHtml(String(p.category||'digital').toLowerCase().replace(/[^a-zа-яё0-9]+/gi,'-'))}"><span>${visualIcon}</span><small>${escapeHtml(p.category||'DIGITAL GOODS')}</small></div>
                 <div class="mini-product-info">
                     <b style="font-size: 15px;">${escapeHtml(p.title)}</b>
-                    <br><small style="color:var(--text-muted);">${escapeHtml(p.category)} / ${escapeHtml(p.subcategory || 'Общее')} · ${escapeHtml(p.seller_name||'Магазин')}</small>
+                    <div class="mini-product-meta"><small>${escapeHtml(p.category || 'Без категории')}</small><small>${escapeHtml(p.subcategory || 'Общее')}</small><small>${escapeHtml(p.seller_name||'Магазин')}</small></div>
                 </div>
                 <div style="text-align: right;">
                     <b style="display:block; margin-bottom:6px; color:#818cf8;">${p.product_type === 'telegram_stars' ? `${Number(p.price).toFixed(2)} ₽ / ⭐` : p.product_type === 'telegram_premium' ? `${Number(p.price).toFixed(2)} ₽ / месяц Premium` : p.product_type === 'robux' ? `${Number(p.price).toFixed(2)} ₽ / Robux` : priceText}</b>
