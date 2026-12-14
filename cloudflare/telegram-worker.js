@@ -332,12 +332,137 @@ async function exportUsersCsv(env, chatId, actorId) {
     await send(env, chatId, "⚠️ Не удалось полностью сформировать выгрузку. Проверьте журналы Worker; неполный экспорт не считается успешным.");
   }
 }
+
+async function botSetting(env,key){const r=await env.DB.prepare("SELECT setting_value FROM bot_settings WHERE setting_key=?").bind(key).first();return r?.setting_value??null;}
+async function putBotSetting(env,key,value){await env.DB.prepare("INSERT INTO bot_settings(setting_key,setting_value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=CURRENT_TIMESTAMP").bind(key,String(value)).run();}
+async function deleteBotSetting(env,key){await env.DB.prepare("DELETE FROM bot_settings WHERE setting_key=?").bind(key).run();}
+async function sendEntities(env,chatId,text,entities,replyMarkup){return tg(env,"sendMessage",{chat_id:chatId,text:String(text||"").slice(0,3900),...(Array.isArray(entities)&&entities.length?{entities}:{}),...(replyMarkup?{reply_markup:replyMarkup}:{}),disable_web_page_preview:true});}
+async function handlePromoAdminCommand(env,chatId,id,command,text){
+ const actor=await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first();
+ if(!["owner","admin","support"].includes(actor?.role)){await send(env,chatId,"⛔ Команда доступна владельцу, администраторам и поддержке.");return true;}
+ if(command==="/promocreate"){
+  const p=text.split(/\s+/),type=String(p[1]||""),value=Number(p[2]),maxUses=Number(p[3]),hours=Number(p[4]||0);
+  if(!["topup","discount_percent","discount_fixed"].includes(type)||!Number.isFinite(value)||value<=0||value>1000000||!Number.isInteger(maxUses)||maxUses<1||maxUses>10000||!Number.isInteger(hours)||hours<0||hours>8760||(type==="discount_percent"&&value>100)){await send(env,chatId,"Формат:\n/promocreate topup СУММА ЛИМИТ ЧАСЫ\n/promocreate discount_percent ПРОЦЕНТ ЛИМИТ ЧАСЫ\n/promocreate discount_fixed СУММА ЛИМИТ ЧАСЫ\n\nУкажите срок 0 для бессрочного промокода.");return true;}
+  const bytes=crypto.getRandomValues(new Uint8Array(6)),code="WTS-"+[...bytes].map(x=>x.toString(16).padStart(2,"0")).join("").toUpperCase(),expiry=hours?new Date(Date.now()+hours*3600000).toISOString():null;
+  const row=await env.DB.prepare("INSERT INTO promo_codes(code,promo_type,value,max_uses,expires_at,is_active,created_by) VALUES(?,?,?,?,?,1,?) RETURNING id,code,promo_type,value,max_uses,expires_at").bind(code,type,value,maxUses,expiry,id).first();
+  await send(env,chatId,"✅ Промокод создан\n\nКод: "+row.code+"\nТип: "+type+"\nЗначение: "+value+"\nЛимит активаций: "+maxUses+"\nСрок: "+(hours?hours+" ч.":"без ограничения"));return true;
+ }
+ if(command==="/promos"){
+  const q=await env.DB.prepare("SELECT code,promo_type,value,max_uses,uses_count,expires_at,is_active FROM promo_codes ORDER BY created_at DESC LIMIT 25").all();
+  const lines=(q.results||[]).map(x=>"• "+x.code+" · "+x.promo_type+" "+x.value+" · "+x.uses_count+"/"+x.max_uses+" · "+(x.is_active?"активен":"отключён")+(x.expires_at?" · до "+x.expires_at:""));
+  await send(env,chatId,"🎟 ПРОМОКОДЫ\n\n"+(lines.join("\n")||"Промокодов пока нет."));return true;
+ }
+ return false;
+}
+async function buildSalesReport(env,chatId,daysAgo){
+ const dateExpr=daysAgo===1?"date('now','-1 day')":"date('now')";
+ const day=await env.DB.prepare("SELECT COUNT(*) AS orders_count,COALESCE(SUM(amount),0) AS turnover,COALESCE(SUM(commission),0) AS commission FROM orders WHERE date(created_at)="+dateExpr+" AND status NOT IN ('cancelled','refunded')").first();
+ const status=await env.DB.prepare("SELECT status,COUNT(*) AS n FROM orders WHERE date(created_at)="+dateExpr+" GROUP BY status ORDER BY n DESC").all();
+ const topups=await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS total,COUNT(*) AS n FROM transactions WHERE type='topup' AND date(created_at)="+dateExpr).first();
+ const label=daysAgo===1?"за вчера":"за сегодня";
+ const lines=(status.results||[]).map(x=>"• "+x.status+": "+x.n);
+ const report="📊 ОТЧЁТ WORLD TG SHOP "+(daysAgo===1?"ЗА ВЧЕРА":"ЗА СЕГОДНЯ")+"\n\nЗаказы: "+Number(day?.orders_count||0)+"\nОборот: "+Number(day?.turnover||0).toFixed(2)+" ₽\nКомиссия магазина: "+Number(day?.commission||0).toFixed(2)+" ₽\nПополнения баланса: "+Number(topups?.total||0).toFixed(2)+" ₽ ("+Number(topups?.n||0)+" операций)\n\nСтатусы заказов:\n"+(lines.join("\n")||"• Заказов нет.")+"\n\nДата отчёта: "+label;
+ const target=await botSetting(env,"report_group_id");
+ await send(env,target||chatId,report);
+ if(target&&String(target)!==String(chatId))await send(env,chatId,"✅ Отчёт отправлен в назначенную группу.");
+}
+async function startBroadcastDraft(env,chatId,id,mode){
+ const actor=await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first();
+ const isSeller=actor?.role==="seller";
+ if(mode==="discount"&&!(isSeller||["owner","admin","support"].includes(actor?.role))){await send(env,chatId,"⛔ Команда /discount доступна продавцам, владельцу, администраторам и поддержке.");return;}
+ if(mode==="broadcast"&&!(["owner","admin","support"].includes(actor?.role))){await send(env,chatId,"⛔ Общая рассылка доступна только владельцу, администраторам и поддержке.");return;}
+ if(mode==="discount"&&isSeller){
+  const last=await env.DB.prepare("SELECT last_sent_at FROM seller_discount_broadcasts WHERE seller_id=?").bind(id).first();
+  if(last&&Date.parse(last.last_sent_at+"Z")>Date.now()-24*60*60*1000){await send(env,chatId,"⏳ Вы уже отправляли скидочное сообщение за последние 24 часа. Попробуйте позже.");return;}
+ }
+ await putBotSetting(env,"broadcast_mode_"+id,JSON.stringify({mode,chat_id:String(chatId),created_at:Date.now(),seller_id:isSeller?id:null}));
+ await send(env,chatId,mode==="broadcast"?"📣 Отправьте следующим сообщением текст общей рассылки. Я покажу предпросмотр, а отправка начнётся только после подтверждения.\n\nДля отмены отправьте /cancel.":"🏷 Отправьте следующим сообщением текст скидочного предложения. Я покажу предпросмотр, а рассылка начнётся только после подтверждения.\n\nДля отмены отправьте /cancel.");
+}
+async function captureBroadcastMessage(env,message,id,text){
+ const raw=await botSetting(env,"broadcast_mode_"+id);if(!raw)return false;
+ let mode;try{mode=JSON.parse(raw);}catch{await deleteBotSetting(env,"broadcast_mode_"+id);return false;}
+ if(Date.now()-Number(mode.created_at||0)>30*60*1000){await deleteBotSetting(env,"broadcast_mode_"+id);await send(env,message.chat.id,"⌛ Черновик рассылки устарел. Запустите команду ещё раз.");return true;}
+ if(!text){await send(env,message.chat.id,"Для рассылки отправьте текстовое сообщение.");return true;}
+ if(text.length>3900){await send(env,message.chat.id,"Сообщение слишком длинное. Максимум 3900 символов.");return true;}
+ const draft={mode:mode.mode,actor_id:String(id),chat_id:String(mode.chat_id),seller_id:mode.seller_id,text,entities:Array.isArray(message.entities)?message.entities:[],offset:0,sent:0,failed:0,status:"preview"};
+ await putBotSetting(env,"broadcast_draft_"+id,JSON.stringify(draft));await deleteBotSetting(env,"broadcast_mode_"+id);
+ await sendEntities(env,mode.chat_id,"👁 ПРЕДПРОСМОТР РАССЫЛКИ\n\n"+text,draft.entities.map(e=>({...e,offset:e.offset+24})),{inline_keyboard:[[{text:"✅ Подтвердить отправку",callback_data:"bc:confirm"},{text:"✖ Отмена",callback_data:"bc:cancel"}]]});
+ await send(env,mode.chat_id,"Проверьте текст выше. Ничего не отправлено пользователям. Для запуска нажмите «Подтвердить отправку».");
+ return true;
+}
+async function processBroadcastBatch(env,chatId,id){
+ const raw=await botSetting(env,"broadcast_draft_"+id);if(!raw){await send(env,chatId,"Черновик рассылки не найден. Создайте новую рассылку.");return;}
+ let d;try{d=JSON.parse(raw);}catch{await send(env,chatId,"Черновик рассылки повреждён.");return;}
+ if(!["running","preview"].includes(d.status)){await send(env,chatId,"Эта рассылка уже завершена или отменена.");return;}
+ const actor=await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first();
+ if(String(id)!==String(d.actor_id)||!(["owner","admin","support","seller"].includes(actor?.role))){await send(env,chatId,"⛔ Нет доступа к этой рассылке.");return;}
+ if(d.mode==="discount"&&d.seller_id){
+  const last=await env.DB.prepare("SELECT last_sent_at FROM seller_discount_broadcasts WHERE seller_id=?").bind(id).first();
+  if(last&&Date.parse(last.last_sent_at+"Z")>Date.now()-24*60*60*1000){await send(env,chatId,"⏳ Лимит продавца: одна скидочная рассылка за 24 часа.");return;}
+  await env.DB.prepare("INSERT INTO seller_discount_broadcasts(seller_id,last_sent_at) VALUES(?,CURRENT_TIMESTAMP) ON CONFLICT(seller_id) DO UPDATE SET last_sent_at=CURRENT_TIMESTAMP").bind(id).run();
+ }
+ d.status="running";await putBotSetting(env,"broadcast_draft_"+id,JSON.stringify(d));
+ const limit=30,offset=Number(d.offset||0);
+ const page=d.mode==="discount"&&d.seller_id
+  ?await env.DB.prepare("SELECT DISTINCT u.telegram_id FROM orders o JOIN users u ON u.telegram_id=o.buyer_id WHERE o.seller_id=? AND u.bot_started_at IS NOT NULL AND u.is_banned=0 ORDER BY u.telegram_id LIMIT ? OFFSET ?").bind(d.seller_id,limit,offset).all()
+  :await env.DB.prepare("SELECT telegram_id FROM users WHERE bot_started_at IS NOT NULL AND is_banned=0 ORDER BY telegram_id LIMIT ? OFFSET ?").bind(limit,offset).all();
+ const recipients=page.results||[];
+ if(!recipients.length){await deleteBotSetting(env,"broadcast_draft_"+id);await send(env,chatId,"✅ Рассылка завершена. Отправлено: "+d.sent+"; ошибок доставки: "+d.failed+".");return;}
+ for(const recipient of recipients){
+  try{await tg(env,"sendMessage",{chat_id:recipient.telegram_id,text:d.text,...(d.entities?.length?{entities:d.entities}:{}),disable_web_page_preview:true});d.sent++;}
+  catch{d.failed++;}
+ }
+ d.offset=offset+recipients.length;d.status="running";await putBotSetting(env,"broadcast_draft_"+id,JSON.stringify(d));
+ const more=recipients.length===limit;
+ if(more)await send(env,chatId,"📨 Обработана часть рассылки.\nОтправлено: "+d.sent+"\nОшибок: "+d.failed+"\n\nНажмите продолжить для следующей группы получателей.",{inline_keyboard:[[{text:"➡️ Продолжить рассылку",callback_data:"bc:next"}],[{text:"✖ Остановить",callback_data:"bc:cancel"}]]});
+ else{await deleteBotSetting(env,"broadcast_draft_"+id);await send(env,chatId,"✅ Рассылка завершена.\nУспешно отправлено: "+d.sent+"\nОшибок доставки: "+d.failed+".");}
+}
+async function handleBroadcastCallback(env,query,id){
+ const action=String(query.data||"").slice(3),chatId=query.message?.chat?.id;
+ if(action==="cancel"){await deleteBotSetting(env,"broadcast_draft_"+id);await deleteBotSetting(env,"broadcast_mode_"+id);await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Рассылка отменена."});await send(env,chatId,"✖ Рассылка отменена. Сообщения пользователям не отправлялись.");return true;}
+ if(action==="confirm"||action==="next"){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:action==="confirm"?"Запускаю рассылку…":"Продолжаю рассылку…"});await processBroadcastBatch(env,chatId,id);return true;}
+ return false;
+}
+
 async function handleMessage(env, message) {
   if (!message.from || !message.chat) return;
   const id = await upsertUser(env, message.from);
   const chatId = message.chat.id;
   const text = String(message.text || "").trim();
   const command = (text.split(/\s+/)[0] || "").split("@")[0].toLowerCase();
+
+  if(command==="/cancel"){await deleteBotSetting(env,"broadcast_mode_"+id);await deleteBotSetting(env,"broadcast_draft_"+id);await send(env,chatId,"Черновик отменён.");return;}
+  if(["/promocreate","/promos"].includes(command)){if(await handlePromoAdminCommand(env,chatId,id,command,text))return;}
+  if(command==="/report"||command==="/salesreport"||command==="/reportyesterday"){
+   const actor=await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first();
+   if(!["owner","admin","support"].includes(actor?.role)){await send(env,chatId,"⛔ Отчёты доступны владельцу, администраторам и поддержке.");return;}
+   await buildSalesReport(env,chatId,command==="/reportyesterday"?1:0);return;
+  }
+  if(command==="/setreportgroup"){
+   const actor=await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first();
+   if(!["owner","admin"].includes(actor?.role)){await send(env,chatId,"⛔ Назначить группу отчётов может только владелец или администратор.");return;}
+   if(!["group","supergroup"].includes(message.chat.type)){await send(env,chatId,"Добавьте бота в нужную группу и выполните /setreportgroup прямо в ней.");return;}
+   await putBotSetting(env,"report_group_id",String(chatId));await putBotSetting(env,"report_group_title",String(message.chat.title||"Группа отчётов"));
+   await send(env,chatId,"✅ Эта группа назначена для ежедневных отчётов. Проверьте, что у бота есть право отправлять сообщения.");return;
+  }
+  if(command==="/broadcast"||command==="/discount"){await startBroadcastDraft(env,chatId,id,command==="/broadcast"?"broadcast":"discount");return;}
+  if(command==="/clearwelcome"||command==="/setemojis"||command==="/clearemojis"||command==="/setwelcome"){
+   if(String(id)!==OWNER_ID){await send(env,chatId,"⛔ Настройки приветствия доступны только владельцу.");return;}
+   if(command==="/clearwelcome"){await deleteBotSetting(env,"welcome_text");await deleteBotSetting(env,"welcome_sticker_id");await send(env,chatId,"✅ Приветственный текст и стикер удалены.");return;}
+   if(command==="/clearemojis"){await deleteBotSetting(env,"welcome_emojis");await send(env,chatId,"✅ Сохранённые Premium Emoji очищены.");return;}
+   if(command==="/setemojis"){
+    const src=message.reply_to_message,emojiText=String(src?.text||src?.caption||"");
+    const entities=src?.entities||src?.caption_entities||[];
+    if(!emojiText||!entities.some(e=>e.type==="custom_emoji")){await send(env,chatId,"Ответьте командой /setemojis на сообщение, в котором есть Premium Emoji. Я сохраню его текст и оформление для приветствия.");return;}
+    await putBotSetting(env,"welcome_emojis",JSON.stringify({text:emojiText,entities}));await send(env,chatId,"✅ Premium Emoji сохранены. Они будут показываться в приветствии бота.");return;
+   }
+   if(command==="/setwelcome"){
+    const sticker=message.reply_to_message?.sticker?.file_id;
+    if(!sticker){await send(env,chatId,"Ответьте командой /setwelcome на отправленный боту стикер.");return;}
+    await putBotSetting(env,"welcome_sticker_id",sticker);await send(env,chatId,"✅ Приветственный стикер сохранён.");return;
+   }
+  }
+  if(await captureBroadcastMessage(env,message,id,text))return;
   if(command==="/exportusers"){if(message.chat.type!=="private"||String(chatId)!==String(id)){await send(env,chatId,"⛔ Команду выгрузки можно использовать только в личном чате с ботом.");return;}await exportUsersCsv(env,chatId,id);return;}  if(command==="/reply"){const parts=text.split(/\s+/),ticketId=Number(parts[1]),answer=parts.slice(2).join(" ").trim();if(String(id)!==OWNER_ID){await send(env,chatId,"Эта команда доступна только владельцу магазина.");return;}if(!Number.isSafeInteger(ticketId)||ticketId<1||!answer){await send(env,chatId,"Формат: /reply НОМЕР_ОБРАЩЕНИЯ текст ответа");return;}const t=await env.DB.prepare("SELECT id,user_id FROM support_tickets WHERE id=?").bind(ticketId).first();if(!t){await send(env,chatId,"Обращение не найдено.");return;}await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'owner',?)").bind(ticketId,id,answer.slice(0,4000)).run();await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run();await send(env,t.user_id,"💬 Ответ поддержки по обращению #"+ticketId+":\n\n"+answer.slice(0,3900),homeMarkup());await send(env,chatId,"✅ Ответ отправлен и сохранён в Mini App.");return;}
   if(["/sellerapps","/sellerapprove","/sellerreject"].includes(command)){await handleSellerAdminCommand(env,chatId,id,command,text);return;}
   if(command==="/promo"){
@@ -387,6 +512,10 @@ async function handleMessage(env, message) {
       const greeting = setting?.setting_value ? setting.setting_value.replace(/\{name\}/g, first || "друг") :
         "✨ WORLD TG SHOP\n\n" + (first ? "Привет, " + first + "! " : "Добро пожаловать! ") +
         "Твой цифровой магазин прямо в Telegram.\n\n🛍 Выбирай товары, следи за заказами и управляй балансом в одном месте.\n⚡ Новинки и специальные предложения появляются в каталоге.\n\nВыбери нужный раздел ниже:";
+      const welcomeSticker=await botSetting(env,"welcome_sticker_id");
+      if(welcomeSticker)await tg(env,"sendSticker",{chat_id:chatId,sticker:welcomeSticker}).catch(()=>{});
+      const savedEmojis=await botSetting(env,"welcome_emojis");
+      if(savedEmojis){try{const saved=JSON.parse(savedEmojis);if(saved.text)await sendEntities(env,chatId,saved.text,saved.entities||[]);}catch(e){console.warn("welcome_emojis_invalid",String(e?.message||e));}}
       await send(env, chatId, greeting, homeMarkup());
       return;
     }
@@ -420,6 +549,7 @@ async function handleCallback(env, query) {
     await editOrSend(env, query, result);
     return;
   }
+  if(String(query.data||"").startsWith("bc:")){await handleBroadcastCallback(env,query,id);return;}
   if (!(await requireMembership(env, id, chatId))) {
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Сначала подпишитесь на канал.", show_alert: true });
     return;
