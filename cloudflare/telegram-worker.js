@@ -236,13 +236,72 @@ async function handleSellerAdminCommand(env,chatId,id,command,text){
   await send(env,chatId,"✅ Заявка #"+appId+" («"+app.shop_name+"») одобрена.\n\nКлюч продавца: "+key+"\n\nКлюч одноразовый, его нужно активировать в профиле магазина.");
   if(app.applicant_telegram_id)await send(env,app.applicant_telegram_id,"🎉 Ваша заявка продавца одобрена!\n\nКлюч активации роли продавца:\n"+key+"\n\nОткройте WORLD TG SHOP → Профиль → Активация ключа.").catch(()=>{});
 }
+async function sendDocument(env, chatId, filename, content, caption) {
+  if (!env.BOT_TOKEN) throw new Error("BOT_TOKEN is not configured");
+  const form = new FormData();
+  form.set("chat_id", String(chatId));
+  form.set("caption", String(caption || "").slice(0, 900));
+  form.set("document", new Blob([content], { type: "text/csv;charset=utf-8" }), filename);
+  const response = await fetch("https://api.telegram.org/bot" + env.BOT_TOKEN + "/sendDocument", { method: "POST", body: form });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error("Telegram sendDocument failed");
+  return result.result;
+}
+function csvCell(value) {
+  const s = value === null || value === undefined ? "" : String(value);
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+async function exportUsersCsv(env, chatId, actorId) {
+  const actor = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(actorId).first();
+  if (String(actorId) !== OWNER_ID && actor?.role !== "admin") {
+    await send(env, chatId, "⛔ Выгрузка доступна только владельцу и администраторам.");
+    return;
+  }
+  const header = ["Telegram ID","Username","Роль","Баланс покупателя (RUB)","Баланс продавца (RUB)","Дата запуска бота","ID заказа","Товар","Сумма заказа (RUB)","Статус заказа","Дата заказа"];
+  const rows = [header.map(csvCell).join(",")];
+  let offset = 0, exportedRows = 0;
+  const pageSize = 1000;
+  while (true) {
+    const page = await env.DB.prepare(
+      "SELECT u.telegram_id,u.username,u.role,u.balance,u.seller_balance,u.bot_started_at," +
+      "o.id AS order_id,p.title AS product_title,o.amount AS order_amount,o.status AS order_status,o.created_at AS order_created_at " +
+      "FROM users u LEFT JOIN orders o ON o.buyer_id=u.telegram_id LEFT JOIN products p ON p.id=o.product_id " +
+      "ORDER BY u.telegram_id ASC,o.created_at DESC,o.id DESC LIMIT ? OFFSET ?"
+    ).bind(pageSize, offset).all();
+    const items = page.results || [];
+    if (!items.length) break;
+    for (const u of items) {
+      rows.push([
+        u.telegram_id,u.username ? "@" + u.username : "",u.role,
+        Number(u.balance || 0).toFixed(2),Number(u.seller_balance || 0).toFixed(2),u.bot_started_at,
+        u.order_id,u.product_title,u.order_amount === null || u.order_amount === undefined ? "" : Number(u.order_amount).toFixed(2),
+        u.order_status,u.order_created_at
+      ].map(csvCell).join(","));
+      exportedRows++;
+    }
+    offset += items.length;
+    if (items.length < pageSize) break;
+  }
+  const csv = "\uFEFF" + rows.join("\r\n");
+  const bytes = new TextEncoder().encode(csv).length;
+  if (bytes > 45 * 1024 * 1024) {
+    await send(env, chatId, "Выгрузка получилась больше лимита одного файла Telegram (45 МБ). Данные не отправлены. Нужна выгрузка несколькими файлами по частям.");
+    return;
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  await sendDocument(env, chatId, "world-tg-shop-users-" + stamp + ".csv", csv,
+    "🔐 Полная выгрузка WORLD TG SHOP\nСтрок с пользователями/заказами: " + exportedRows +
+    "\nЗапросил администратор ID: " + actorId +
+    "\nФайл содержит Telegram ID, username, роль, балансы и историю заказов.");
+  console.info("admin_user_export_completed", JSON.stringify({ actor_id: String(actorId), rows: exportedRows, bytes }));
+}
 async function handleMessage(env, message) {
   if (!message.from || !message.chat) return;
   const id = await upsertUser(env, message.from);
   const chatId = message.chat.id;
   const text = String(message.text || "").trim();
   const command = (text.split(/\s+/)[0] || "").split("@")[0].toLowerCase();
-  if(command==="/reply"){const parts=text.split(/\s+/),ticketId=Number(parts[1]),answer=parts.slice(2).join(" ").trim();if(String(id)!==OWNER_ID){await send(env,chatId,"Эта команда доступна только владельцу магазина.");return;}if(!Number.isSafeInteger(ticketId)||ticketId<1||!answer){await send(env,chatId,"Формат: /reply НОМЕР_ОБРАЩЕНИЯ текст ответа");return;}const t=await env.DB.prepare("SELECT id,user_id FROM support_tickets WHERE id=?").bind(ticketId).first();if(!t){await send(env,chatId,"Обращение не найдено.");return;}await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'owner',?)").bind(ticketId,id,answer.slice(0,4000)).run();await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run();await send(env,t.user_id,"💬 Ответ поддержки по обращению #"+ticketId+":\n\n"+answer.slice(0,3900),homeMarkup());await send(env,chatId,"✅ Ответ отправлен и сохранён в Mini App.");return;}
+  if(command==="/exportusers"){if(message.chat.type!=="private"||String(chatId)!==String(id)){await send(env,chatId,"⛔ Команду выгрузки можно использовать только в личном чате с ботом.");return;}await exportUsersCsv(env,chatId,id);return;}  if(command==="/reply"){const parts=text.split(/\s+/),ticketId=Number(parts[1]),answer=parts.slice(2).join(" ").trim();if(String(id)!==OWNER_ID){await send(env,chatId,"Эта команда доступна только владельцу магазина.");return;}if(!Number.isSafeInteger(ticketId)||ticketId<1||!answer){await send(env,chatId,"Формат: /reply НОМЕР_ОБРАЩЕНИЯ текст ответа");return;}const t=await env.DB.prepare("SELECT id,user_id FROM support_tickets WHERE id=?").bind(ticketId).first();if(!t){await send(env,chatId,"Обращение не найдено.");return;}await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'owner',?)").bind(ticketId,id,answer.slice(0,4000)).run();await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run();await send(env,t.user_id,"💬 Ответ поддержки по обращению #"+ticketId+":\n\n"+answer.slice(0,3900),homeMarkup());await send(env,chatId,"✅ Ответ отправлен и сохранён в Mini App.");return;}
   if(["/sellerapps","/sellerapprove","/sellerreject"].includes(command)){await handleSellerAdminCommand(env,chatId,id,command,text);return;}
   if(command==="/promo"){
     if(!(await requireMembership(env,id,chatId)))return;
