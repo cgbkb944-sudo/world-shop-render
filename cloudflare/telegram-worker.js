@@ -386,7 +386,7 @@ async function captureBroadcastMessage(env,message,id,text){
  if(text.length>3900){await send(env,message.chat.id,"Сообщение слишком длинное. Максимум 3900 символов.");return true;}
  const draft={mode:mode.mode,actor_id:String(id),chat_id:String(mode.chat_id),seller_id:mode.seller_id,text,entities:Array.isArray(message.entities)?message.entities:[],offset:0,sent:0,failed:0,status:"preview"};
  await putBotSetting(env,"broadcast_draft_"+id,JSON.stringify(draft));await deleteBotSetting(env,"broadcast_mode_"+id);
- await sendEntities(env,mode.chat_id,"👁 ПРЕДПРОСМОТР РАССЫЛКИ\n\n"+text,draft.entities.map(e=>({...e,offset:e.offset+24})),{inline_keyboard:[[{text:"✅ Подтвердить отправку",callback_data:"bc:confirm"},{text:"✖ Отмена",callback_data:"bc:cancel"}]]});
+ await sendEntities(env,mode.chat_id,"👁 ПРЕДПРОСМОТР РАССЫЛКИ\n\n"+text,draft.entities.map(e=>({...e,offset:e.offset+26})),{inline_keyboard:[[{text:"✅ Подтвердить отправку",callback_data:"bc:confirm"},{text:"✖ Отмена",callback_data:"bc:cancel"}]]});
  await send(env,mode.chat_id,"Проверьте текст выше. Ничего не отправлено пользователям. Для запуска нажмите «Подтвердить отправку».");
  return true;
 }
@@ -462,7 +462,7 @@ async function handleMessage(env, message) {
     await putBotSetting(env,"welcome_sticker_id",sticker);await send(env,chatId,"✅ Приветственный стикер сохранён.");return;
    }
   }
-  if(await captureBroadcastMessage(env,message,id,text))return;
+  if(text&&!text.startsWith("/")&&await captureBroadcastMessage(env,message,id,text))return;
   if(command==="/exportusers"){if(message.chat.type!=="private"||String(chatId)!==String(id)){await send(env,chatId,"⛔ Команду выгрузки можно использовать только в личном чате с ботом.");return;}await exportUsersCsv(env,chatId,id);return;}  if(command==="/reply"){const parts=text.split(/\s+/),ticketId=Number(parts[1]),answer=parts.slice(2).join(" ").trim();if(String(id)!==OWNER_ID){await send(env,chatId,"Эта команда доступна только владельцу магазина.");return;}if(!Number.isSafeInteger(ticketId)||ticketId<1||!answer){await send(env,chatId,"Формат: /reply НОМЕР_ОБРАЩЕНИЯ текст ответа");return;}const t=await env.DB.prepare("SELECT id,user_id FROM support_tickets WHERE id=?").bind(ticketId).first();if(!t){await send(env,chatId,"Обращение не найдено.");return;}await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'owner',?)").bind(ticketId,id,answer.slice(0,4000)).run();await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run();await send(env,t.user_id,"💬 Ответ поддержки по обращению #"+ticketId+":\n\n"+answer.slice(0,3900),homeMarkup());await send(env,chatId,"✅ Ответ отправлен и сохранён в Mini App.");return;}
   if(["/sellerapps","/sellerapprove","/sellerreject"].includes(command)){await handleSellerAdminCommand(env,chatId,id,command,text);return;}
   if(command==="/promo"){
