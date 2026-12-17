@@ -1,19 +1,17 @@
 # WORLD TG SHOP
 
-**Production is Cloudflare-only.** The website, Telegram Mini App, Telegram bot and shared API run on Cloudflare Workers. Application data is stored in the existing Cloudflare D1 database.
+**Active production scope: Telegram bot + Telegram Mini App on Cloudflare Workers.** The public website has been intentionally disabled by the owner. Do not redeploy or re-enable the website or legacy Render site as part of bot/Mini App maintenance. Application data is stored in the existing Cloudflare D1 database.
 
-## Production
+## Active production components
 
 | Component | Cloudflare Worker |
 | --- | --- |
 | Telegram bot + shared API + payment callbacks | `world-tg-bot` |
-| Website | `world-tg-site` |
 | Telegram Mini App | `world-tg-miniapp` |
 | Seller applications | `world-shop-sellers` |
-| Informational pages | `world-tg-about` |
-| Legacy payment-hook gateway (no public workers.dev entry point) | `world-shop-payment-hooks` |
+| Legacy payment-hook gateway | `world-shop-payment-hooks` |
 
-The website and Mini App proxy API requests to the bot Worker. The bot, Mini App and seller application Worker use the same D1 source of truth.
+The Mini App proxies API requests to the bot Worker. The bot, Mini App and seller application Worker use the same D1 source of truth. The website Worker is outside the active scope and must remain disabled.
 
 ## Payments
 
