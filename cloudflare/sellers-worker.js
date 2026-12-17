@@ -23,6 +23,16 @@ export default {async fetch(req,env){let u=new URL(req.url);if(req.method==="GET
   const ipHash=await sha(String(req.headers.get("CF-Connecting-IP")||""));
   const app=await env.DB.prepare("INSERT INTO seller_applications(shop_name,telegram_username,telegram_channel,channel_status,categories,services,currency,min_price,max_price,avg_price,sales_experience,fulfillment_time,support_method,portfolio_url,notes,applicant_telegram_id,ip_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id").bind(shop,"@"+username,channel||null,channelStatus,categories,services,currency,min,max,avg,experience||null,fulfillment||null,support||null,portfolio||null,notes||null,consumed.telegram_id,ipHash).first();
   if(!app?.id)throw new Error("insert_failed");
+  try {
+   if(env.BACKEND?.fetch && env.SELLER_NOTIFY_SECRET){
+    const notification=await env.BACKEND.fetch(new Request("https://world-tg-bot.internal/internal/seller-application-notification",{
+     method:"POST",
+     headers:{"content-type":"application/json","authorization":"Bearer "+env.SELLER_NOTIFY_SECRET},
+     body:JSON.stringify({application_id:app.id})
+    }));
+    if(!notification.ok)console.error("seller_application_notification_failed",notification.status);
+   }else console.error("seller_application_notification_unavailable");
+  }catch(notificationError){console.error("seller_application_notification_failed",String(notificationError?.message||notificationError));}
   return json({success:true,id:app.id,message:"Заявка №"+app.id+" отправлена владельцу на рассмотрение."});
  }catch(error){return json({error:"Не удалось сохранить заявку в Cloudflare D1. Повторите отправку или запросите новую ссылку."},500);}
 }
