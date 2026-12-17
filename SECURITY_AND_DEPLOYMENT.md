@@ -2,16 +2,14 @@
 
 ## Production architecture
 
-Production runs on Cloudflare Workers + D1 only.
+The active production scope is the Telegram bot and Telegram Mini App on Cloudflare Workers + D1. The public website has been intentionally disabled by the owner and must not be re-enabled or redeployed during this work.
 
 - `world-tg-bot` is the central API, Telegram webhook and payment callback handler.
-- `world-tg-site` serves the website and proxies same-origin API requests to the bot Worker.
 - `world-tg-miniapp` serves the Telegram Mini App and proxies API requests to the same bot Worker.
 - `world-shop-sellers` writes seller applications to the shared D1 database and uses a private service binding to notify the bot Worker, which sends the owner a Telegram notification.
 - `world-shop-payment-hooks` is a legacy gateway Worker. It has no public workers.dev entry point; the main production callback routes are handled directly by `world-tg-bot`.
 
 Database: `world-shop-db-migration`. The current D1 database is the source of truth. No new PostgreSQL database is required.
-
 ## Worker bindings
 
 ### world-tg-bot
@@ -68,29 +66,28 @@ Add the secret paired with the site's public Turnstile key to `world-tg-bot`. Un
 5. The owner reviews applications with `/sellerapps`, `/sellerapprove ID` and `/sellerreject ID`.
 6. Approval creates a one-time seller activation key and sends it to the applicant in Telegram.
 
-The notification path is deployed, but end-to-end notification delivery should be verified with a controlled test application. Existing pending applications must not be used as test records or deleted.
+The notification path uses a D1 retry marker. Failed immediate sends remain pending and the bot's 15-minute scheduled task retries seller and support notifications. Existing records were marked as already handled during the additive migration so historical applications and tickets are not resent automatically. Use `/sellerapps` to review existing pending applications.
 
 ## Payments
 
 ### Implemented code paths
 
+- **Telegram Stars** top-ups use Telegram invoice links in currency `XTR`. The bot validates `pre_checkout_query`, credits only after Telegram sends `successful_payment`, checks the exact amount and prevents duplicate credits. The current conversion is `1 XTR = 1 RUB`.
 - **Crypto Pay** invoice creation uses `CRYPTOPAY_API_TOKEN`. Signed callbacks are handled at `https://world-tg-bot.worldtgshop.workers.dev/webhooks/cryptobot`.
 - **RollyPay** invoice creation supports `sbp` and `crypto`, using `ROLLYPAY_API_KEY`. Signed callbacks are handled at `https://world-tg-bot.worldtgshop.workers.dev/webhooks/rollypay` and require `ROLLYPAY_SIGNING_SECRET`.
 
 The create-payment API is conditional on valid provider credentials. The merchant/provider dashboard must also be configured to deliver callbacks to the matching URL. RollyPay's API request uses its API key and nonce; its callback validation checks the timestamp and HMAC signature. Crypto Pay callback validation checks the provider signature.
 
-Before treating either integration as production-ready, verify the provider's secret values and callback URL in the provider dashboard, then perform a controlled low-value test payment and confirm exactly one credit in D1. No real payment was initiated during the current code/deployment check.
+Telegram Stars code is deployed, but a real low-value purchase has not yet been completed in this audit. Crypto Pay and RollyPay credentials and live callback delivery also require a controlled test payment before being called fully verified.
 
 ### Not implemented or disabled
 
+- Direct TON/USDT wallet monitoring is not configured because the store wallet address and chain-verification credentials have not been provided.
 - xRocket invoice creation is not implemented.
-- Direct TON wallet monitoring is not configured.
-- Telegram Stars top-ups are not implemented.
 - Manual-transfer confirmation returns HTTP 503.
 - Automatic refunds return HTTP 503 pending financial-ledger reconciliation.
 
-A payment return/redirect page is not proof of payment. Balance crediting must only follow a signed provider callback with a matching payment record, amount and currency.
-
+A payment return/redirect page is not proof of payment. Balance crediting must only follow a trusted provider confirmation with a matching payment record, amount and currency.
 ## GitHub checks and deployment
 
 GitHub Actions runs syntax validation on the production Worker source snapshots. It does not deploy Workers. Production deployment is performed against the corresponding Cloudflare Worker and verified by reading its deployed version and traffic allocation.
