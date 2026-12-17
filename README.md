@@ -15,7 +15,8 @@ The Mini App proxies API requests to the bot Worker. The bot, Mini App and selle
 
 ## Payments
 
-The bot code implements payment creation and signed callback handling for:
+The bot code implements:
+- **Telegram Stars** top-ups through Telegram invoices in currency `XTR`. The Worker validates `pre_checkout_query`, credits only from Telegram's `successful_payment` update, checks the exact amount and uses an idempotent payment record. The current balance conversion is `1 XTR = 1 RUB`.
 - **Crypto Pay**: method `cryptobot`, enabled only when `CRYPTOPAY_API_TOKEN` is configured with a valid provider token.
 - **RollyPay**: methods `sbp` and `crypto`, enabled only when `ROLLYPAY_API_KEY` and `ROLLYPAY_SIGNING_SECRET` are configured with valid credentials.
 
@@ -23,9 +24,9 @@ The provider's callback URL must also be configured in its merchant dashboard to
 - `/webhooks/cryptobot`
 - `/webhooks/rollypay`
 
-The implementation validates webhook signatures and payment amount/currency before crediting a balance. A client-side redirect alone never marks a payment as paid. Credential validity and live provider callback delivery must be verified separately; deployments and syntax checks do not prove that a real payment works.
+The implementation validates provider signatures and payment amount/currency before crediting a balance. A client-side redirect alone never marks a payment as paid. Credential validity and live provider callback delivery must be verified separately; deployments and syntax checks do not prove that a real payment works.
 
-**Not implemented / disabled:** xRocket invoice creation, direct TON wallet monitoring, Telegram Stars top-ups, manual-transfer confirmation and automatic refunds. Do not advertise these methods as available.
+**Still disabled / awaiting setup:** direct TON/USDT wallet monitoring (the store wallet address and chain verification credentials are not configured), xRocket invoice creation, manual-transfer confirmation and automatic refunds. Do not advertise direct wallet transfers as active until wallet monitoring and a real test payment are verified.
 
 ## Source and deployment
 
