@@ -542,7 +542,7 @@ async function handleMessage(env, message) {
     const ticket = await env.DB.prepare("SELECT id FROM support_tickets WHERE user_id=? AND status IN ('ai','active','open','human') ORDER BY created_at DESC LIMIT 1").bind(id).first();
     let ticketId = ticket?.id;
     if (!ticketId) { const created = await env.DB.prepare("INSERT INTO support_tickets(user_id,source,status,subject) VALUES(?,'bot','human','Обращение в поддержку') RETURNING id").bind(id).first(); ticketId = created?.id; }
-    if (ticketId) { await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'user',?)").bind(ticketId,id,text.slice(0,4000)).run(); await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run(); const u=await env.DB.prepare("SELECT username FROM users WHERE telegram_id=?").bind(id).first(); await send(env,OWNER_ID,"📩 Новое сообщение в поддержке WORLD TG SHOP\nОбращение #"+ticketId+"\nПользователь: "+(u?.username?'@'+u.username:id)+" (ID "+id+")\n\n"+text.slice(0,3000)+"\n\nОтвет: /reply "+ticketId+" текст ответа").catch(e=>console.error("support_owner_notify",String(e?.message||e))); }
+    if (ticketId) { await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'user',?)").bind(ticketId,id,text.slice(0,4000)).run(); await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP,owner_notified_at=NULL WHERE id=?").bind(ticketId).run(); const u=await env.DB.prepare("SELECT username FROM users WHERE telegram_id=?").bind(id).first(); await send(env,OWNER_ID,"📩 Новое сообщение в поддержке WORLD TG SHOP\nОбращение #"+ticketId+"\nПользователь: "+(u?.username?'@'+u.username:id)+" (ID "+id+")\n\n"+text.slice(0,3000)+"\n\nОтвет: /reply "+ticketId+" текст ответа"); await env.DB.prepare("UPDATE support_tickets SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run(); } catch(notifyError) { console.error("support_owner_notify_failed",String(notifyError?.message||notifyError)); } }
     await send(env,chatId,"✅ Сообщение передано владельцу. Ответ придёт сюда и появится в поддержке Mini App.",homeMarkup());
   }
 }
@@ -1081,8 +1081,10 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
   if(message.length<2)return reply({error:"Напишите сообщение."},400);
   const ticket=await env.DB.prepare("INSERT INTO support_tickets(user_id,source,status,subject) VALUES(?,'web','human','Обращение в поддержку') RETURNING id").bind(user.telegram_id).first();
   await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'user',?)").bind(ticket.id,user.telegram_id,message).run();
-  await send(env,8127900151,"📩 Новое обращение #"+ticket.id+" от "+(user.username?"@"+user.username:user.telegram_id)+" (ID "+user.telegram_id+"):\n"+message+"\n\nОтвет: /reply "+ticket.id+" текст ответа").catch(e=>console.error("support_notify",String(e?.message||e)));
-  return reply({success:true,ticket_id:Number(ticket.id)});
+  let notificationSent=false;
+  try { await send(env,8127900151,"📩 Новое обращение #"+ticket.id+" от "+(user.username?"@"+user.username:user.telegram_id)+" (ID "+user.telegram_id+"):\n"+message+"\n\nОтвет: /reply "+ticket.id+" текст ответа"); await env.DB.prepare("UPDATE support_tickets SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticket.id).run(); notificationSent=true; }
+  catch(e){console.error("support_notify_failed",String(e?.message||e));}
+  return reply({success:true,ticket_id:Number(ticket.id),notificationSent});
  }
  if(path.startsWith("/api/support/tickets/")&&path.endsWith("/messages")&&request.method==="GET"){
   if(!user)return reply({error:"Необходимо войти."},401);
@@ -1102,9 +1104,9 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
   if(!staff&&ticket.status==="closed")return reply({error:"Обращение закрыто."},409);
   const role=staff?user.role:"user";
   await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,?,?)").bind(id,user.telegram_id,role,message).run();
-  await env.DB.prepare("UPDATE support_tickets SET status=CASE WHEN status='closed' THEN status ELSE 'human' END,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();
+  await env.DB.prepare("UPDATE support_tickets SET status=CASE WHEN status='closed' THEN status ELSE 'human' END,updated_at=CURRENT_TIMESTAMP,owner_notified_at=CASE WHEN ?=1 THEN owner_notified_at ELSE NULL END WHERE id=?").bind(staff?1:0,id).run();
   if(staff){await send(env,ticket.user_id,"💬 Ответ поддержки по обращению #"+id+":\n\n"+message).catch(e=>console.error("support_user_notice",String(e?.message||e)));}
-  else{const u=await env.DB.prepare("SELECT username FROM users WHERE telegram_id=?").bind(user.telegram_id).first();await send(env,8127900151,"📩 Новое сообщение в обращении #"+id+" от "+(u?.username?"@"+u.username:user.telegram_id)+":\n"+message+"\n\nОтвет: /reply "+id+" текст ответа").catch(e=>console.error("support_notify",String(e?.message||e)));}
+  else{const u=await env.DB.prepare("SELECT username FROM users WHERE telegram_id=?").bind(user.telegram_id).first();try{await send(env,8127900151,"📩 Новое сообщение в обращении #"+id+" от "+(u?.username?"@"+u.username:user.telegram_id)+":\n"+message+"\n\nОтвет: /reply "+id+" текст ответа");await env.DB.prepare("UPDATE support_tickets SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=?").bind(id).run();}catch(e){console.error("support_notify_failed",String(e?.message||e));}}
   return reply({success:true});
  }
  if(path.startsWith("/api/support/tickets/")&&path.endsWith("/actions")&&request.method==="GET"){
@@ -1427,7 +1429,24 @@ export default {
     } catch (error) {
       console.error("payment_expiry_cleanup_failed", String(error?.message || error));
     }
-    if(!env.BOT_TOKEN||!env.TELEGRAM_WEBHOOK_SECRET)return;
+    if(!env.BOT_TOKEN)return;
+    try {
+      const pendingSellers=await env.DB.prepare("SELECT id,shop_name,telegram_username,categories,min_price,max_price,currency FROM seller_applications WHERE status='pending' AND owner_notified_at IS NULL ORDER BY created_at ASC LIMIT 10").all();
+      for(const a of pendingSellers.results||[]){
+        try{
+          await send(env,OWNER_ID,"📩 НОВАЯ ЗАЯВКА ПРОДАВЦА\\n\\n№"+a.id+" · "+String(a.shop_name||"").slice(0,80)+"\\n"+String(a.telegram_username||"").slice(0,50)+"\\nКатегории: "+String(a.categories||"").slice(0,180)+"\\nЦены: "+Number(a.min_price||0)+"–"+Number(a.max_price||0)+" "+String(a.currency||"RUB")+"\\n\\n/sellerapps\\nПринять: /sellerapprove "+a.id+"\\nОтклонить: /sellerreject "+a.id);
+          await env.DB.prepare("UPDATE seller_applications SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND owner_notified_at IS NULL").bind(a.id).run();
+        }catch(e){console.error("seller_notification_retry_failed",a.id,String(e?.message||e));}
+      }
+      const pendingTickets=await env.DB.prepare("SELECT t.id,t.user_id,u.username,(SELECT body FROM support_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message FROM support_tickets t LEFT JOIN users u ON u.telegram_id=t.user_id WHERE t.owner_notified_at IS NULL AND t.status<>'closed' ORDER BY t.updated_at ASC LIMIT 10").all();
+      for(const t of pendingTickets.results||[]){
+        try{
+          await send(env,OWNER_ID,"📩 ОБРАЩЕНИЕ В ПОДДЕРЖКУ #"+t.id+"\\nПользователь: "+(t.username?"@"+t.username:t.user_id)+" (ID "+t.user_id+")\\n\\n"+String(t.last_message||"Новое обращение").slice(0,3000)+"\\n\\nОтвет: /reply "+t.id+" текст ответа");
+          await env.DB.prepare("UPDATE support_tickets SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND owner_notified_at IS NULL").bind(t.id).run();
+        }catch(e){console.error("support_notification_retry_failed",t.id,String(e?.message||e));}
+      }
+    }catch(error){console.error("notification_outbox_retry_failed",String(error?.message||error));}
+    if(!env.TELEGRAM_WEBHOOK_SECRET)return;
     try {
       const expectedUrl="https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
       const current=await tg(env,"getWebhookInfo");
@@ -1470,6 +1489,7 @@ export default {
         "\n\n/sellerapps\nПринять: /sellerapprove " + application.id + "\nОтклонить: /sellerreject " + application.id;
       try {
         await send(env, OWNER_ID, message);
+        await env.DB.prepare("UPDATE seller_applications SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=?").bind(applicationId).run();
         return json({ok:true});
       } catch (notificationError) {
         console.error("seller_notification_telegram_failed",String(notificationError?.message||notificationError));
