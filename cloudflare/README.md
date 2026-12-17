@@ -1,18 +1,15 @@
 # WORLD TG SHOP — Cloudflare production
 
-Production runtime: Cloudflare Workers + D1 only.
+Active production scope: Telegram bot + Telegram Mini App on Cloudflare Workers + D1. The public website has been intentionally disabled by the owner. Do not re-enable or redeploy the website or legacy Render site during bot/Mini App maintenance.
 
 ## Active Cloudflare Workers
 
-- `world-tg-bot` — Telegram webhook, shared API, sessions, authentication, catalogue, orders, balances and seller review commands.
-- `world-tg-site` — public website. It serves the site and proxies same-origin `/api/*` requests to `world-tg-bot`.
+- `world-tg-bot` — Telegram webhook, shared API, sessions, catalogue, orders, balances, support and payment handling.
 - `world-tg-miniapp` — Telegram Mini App. It proxies the shared API to `world-tg-bot`.
-- `world-shop-sellers` — seller application form, with records written directly to D1.
-- `world-tg-about` — informational pages.
-- `world-shop-payment-hooks` — disabled payment endpoints; Telegram webhook requests are forwarded to `world-tg-bot`.
+- `world-shop-sellers` — seller application form, with records written directly to D1 and owner notifications routed through the bot.
+- `world-shop-payment-hooks` — legacy payment gateway; the main production callback routes are handled directly by `world-tg-bot`.
 
-The website, Mini App and bot use one shared API and the existing D1 database. Site and Mini App do not need independent database bindings.
-
+The Mini App and bot use one shared API and the existing D1 database. The website Worker is outside the active scope and must remain disabled.
 ## D1
 
 - Database: `world-shop-db-migration`
@@ -49,9 +46,13 @@ Never commit secret values to Git or send them in chat.
 4. Owner reviews applications with `/sellerapps`, `/sellerapprove ID` or `/sellerreject ID`.
 5. Approval creates a one-time seller activation key and sends it to the applicant in Telegram.
 
+Notification reliability: seller applications and support tickets use additive `owner_notified_at` markers. Failed immediate Telegram notifications remain pending; the bot's 15-minute scheduled task retries them. Existing records were marked as already handled to avoid replaying historical notifications.
+
 ## Payments
 
-All payment providers remain disabled. The legacy payment proxy has been removed. The payment Worker returns HTTP 503 for provider webhook endpoints and does not accept or process payments.
+Telegram Stars top-ups are enabled in the bot Worker using Telegram invoice links (`XTR`). The bot validates pre-checkout requests and credits the balance only after Telegram's successful-payment update. The conversion is `1 XTR = 1 RUB`.
+
+Crypto Pay and RollyPay code paths remain conditional on their configured credentials and signed provider callbacks. Direct TON/USDT wallet monitoring is still disabled until the owner provides the receiving wallet address and chain-verification credentials. Do not present direct wallet payments as active before a real end-to-end test.
 
 ## Legacy sources
 
