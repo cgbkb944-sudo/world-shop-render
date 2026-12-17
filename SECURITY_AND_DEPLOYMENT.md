@@ -22,9 +22,11 @@ Production bindings include:
 - `DB` — D1 binding to `world-shop-db-migration`.
 - Payment secrets, when configured: `CRYPTOPAY_API_TOKEN`, `ROLLYPAY_API_KEY`, `ROLLYPAY_SIGNING_SECRET`, and `XROCKET_WEBHOOK_SECRET`.
 
-Optional website authentication protections:
-- `GOOGLE_CLIENT_ID` — plain-text Worker variable containing the public Google OAuth client ID.
+Website authentication settings:
+- `GOOGLE_CLIENT_ID` — plain-text Worker variable containing the public Google OAuth client ID. Required for Google sign-in.
 - `TURNSTILE_SECRET_KEY` — Secret used for server-side Turnstile validation.
+
+**Production audit note (2026-12-17):** neither `GOOGLE_CLIENT_ID` nor `TURNSTILE_SECRET_KEY` is currently present in the deployed `world-tg-bot` Worker configuration. Therefore Google sign-in is not configured and server-side Turnstile verification is not active. Add the values through Cloudflare Dashboard → Workers & Pages → `world-tg-bot` → Settings → Variables and Secrets. Do not put secret values in GitHub or chat.
 
 ### world-shop-sellers
 
