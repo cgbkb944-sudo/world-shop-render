@@ -1428,8 +1428,7 @@ export default {
     };
     const path = webhookAliases[normalizedPath] || normalizedPath;
     if (path === "/internal/seller-application-notification" && request.method === "POST") {
-      const expected = String(env.SELLER_NOTIFY_SECRET || "");
-      if (!expected || request.headers.get("authorization") !== "Bearer " + expected) return json({error:"Unauthorized"},401);
+      if (url.hostname !== "world-tg-bot.internal") return json({error:"Not found"},404);
       let body;
       try { body = await request.json(); } catch { return json({error:"Invalid request"},400); }
       const applicationId = Number(body.application_id);
