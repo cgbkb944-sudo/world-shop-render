@@ -1434,14 +1434,14 @@ export default {
       const pendingSellers=await env.DB.prepare("SELECT id,shop_name,telegram_username,categories,min_price,max_price,currency FROM seller_applications WHERE status='pending' AND owner_notified_at IS NULL ORDER BY created_at ASC LIMIT 10").all();
       for(const a of pendingSellers.results||[]){
         try{
-          await send(env,OWNER_ID,"📩 НОВАЯ ЗАЯВКА ПРОДАВЦА\\n\\n№"+a.id+" · "+String(a.shop_name||"").slice(0,80)+"\\n"+String(a.telegram_username||"").slice(0,50)+"\\nКатегории: "+String(a.categories||"").slice(0,180)+"\\nЦены: "+Number(a.min_price||0)+"–"+Number(a.max_price||0)+" "+String(a.currency||"RUB")+"\\n\\n/sellerapps\\nПринять: /sellerapprove "+a.id+"\\nОтклонить: /sellerreject "+a.id);
+          await send(env,OWNER_ID,"📩 НОВАЯ ЗАЯВКА ПРОДАВЦА\n\n№"+a.id+" · "+String(a.shop_name||"").slice(0,80)+"\n"+String(a.telegram_username||"").slice(0,50)+"\nКатегории: "+String(a.categories||"").slice(0,180)+"\nЦены: "+Number(a.min_price||0)+"–"+Number(a.max_price||0)+" "+String(a.currency||"RUB")+"\n\n/sellerapps\nПринять: /sellerapprove "+a.id+"\nОтклонить: /sellerreject "+a.id);
           await env.DB.prepare("UPDATE seller_applications SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND owner_notified_at IS NULL").bind(a.id).run();
         }catch(e){console.error("seller_notification_retry_failed",a.id,String(e?.message||e));}
       }
       const pendingTickets=await env.DB.prepare("SELECT t.id,t.user_id,u.username,(SELECT body FROM support_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message FROM support_tickets t LEFT JOIN users u ON u.telegram_id=t.user_id WHERE t.owner_notified_at IS NULL AND t.status<>'closed' ORDER BY t.updated_at ASC LIMIT 10").all();
       for(const t of pendingTickets.results||[]){
         try{
-          await send(env,OWNER_ID,"📩 ОБРАЩЕНИЕ В ПОДДЕРЖКУ #"+t.id+"\\nПользователь: "+(t.username?"@"+t.username:t.user_id)+" (ID "+t.user_id+")\\n\\n"+String(t.last_message||"Новое обращение").slice(0,3000)+"\\n\\nОтвет: /reply "+t.id+" текст ответа");
+          await send(env,OWNER_ID,"📩 ОБРАЩЕНИЕ В ПОДДЕРЖКУ #"+t.id+"\nПользователь: "+(t.username?"@"+t.username:t.user_id)+" (ID "+t.user_id+")\n\n"+String(t.last_message||"Новое обращение").slice(0,3000)+"\n\nОтвет: /reply "+t.id+" текст ответа");
           await env.DB.prepare("UPDATE support_tickets SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND owner_notified_at IS NULL").bind(t.id).run();
         }catch(e){console.error("support_notification_retry_failed",t.id,String(e?.message||e));}
       }
