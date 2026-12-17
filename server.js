@@ -1,5 +1,23 @@
-// WORLD TG SHOP production runs on Cloudflare Workers only.
-// This legacy Node.js entry point is intentionally disabled.
-// Use the deployed Cloudflare Workers listed in README.md.
-console.error("WORLD TG SHOP: the legacy Node.js server is disabled. Production runs on Cloudflare Workers.");
-process.exitCode = 1;
+// Legacy Render URL compatibility shim.
+// The production storefront and API are hosted on Cloudflare Workers.
+// Keep this Render web service healthy and redirect visitors to the live site.
+import http from "node:http";
+
+const target = "https://world-tg-site.worldtgshop.workers.dev";
+const port = Number(process.env.PORT || 10000);
+
+const server = http.createServer((request, response) => {
+  const destination = new URL(request.url || "/", target);
+  response.writeHead(302, {
+    Location: destination.toString(),
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "strict-origin-when-cross-origin"
+  });
+  response.end();
+});
+
+server.listen(port, "0.0.0.0", () => {
+  console.log("Legacy Render endpoint redirects to Cloudflare production:", target);
+});
+
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
