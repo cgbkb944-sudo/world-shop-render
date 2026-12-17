@@ -429,6 +429,18 @@ async function handleMessage(env, message) {
   if (!message.from || !message.chat) return;
   const id = await upsertUser(env, message.from);
   const chatId = message.chat.id;
+  if (message.successful_payment) {
+    const paid = message.successful_payment;
+    const paymentId = Number(paid.invoice_payload);
+    const result = await applyProviderPayment(env, "telegram_stars", paid.telegram_payment_charge_id, paid.total_amount, paid.currency, "paid", paid, paymentId);
+    if (!result.found || result.mismatch) {
+      await send(env, OWNER_ID, "⚠️ Не удалось автоматически сверить оплату Telegram Stars. Payment ID: " + paymentId + ". Проверьте платёж вручную.");
+      await send(env, chatId, "Оплата получена Telegram, но автоматическая сверка не завершилась. Не оплачивайте повторно. Обратитесь в поддержку.");
+      return;
+    }
+    await send(env, chatId, result.credited ? "✅ Оплата Telegram Stars подтверждена. На баланс зачислено " + Number(paid.total_amount).toFixed(0) + " ₽." : "✅ Этот платёж уже был обработан. Повторного зачисления не было.", homeMarkup());
+    return;
+  }
   const text = String(message.text || "").trim();
   const command = (text.split(/\s+/)[0] || "").split("@")[0].toLowerCase();
 
@@ -864,7 +876,7 @@ if(path==="/api/products/manage"&&request.method==="GET"){
 
  if(path==="/health/payments"&&request.method==="GET"){
   const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN);
-  return reply({ready:rolly||cryptoPay,providers:{cryptobot:cryptoPay,rollapay:rolly,sbp:rolly,crypto:rolly,xrocket:false,ton:false,telegram_stars:false},webhooks:{rollypay:"/webhooks/rollypay",cryptobot:"/webhooks/cryptobot",xrocket:"/webhooks/xrocket"},missing:{rollypay_api_key:!env.ROLLYPAY_API_KEY,rollypay_signing_secret:!env.ROLLYPAY_SIGNING_SECRET,cryptopay_api_token:!env.CRYPTOPAY_API_TOKEN,xrocket_invoice_creation:"not_implemented",xrocket_webhook_secret:!env.XROCKET_WEBHOOK_SECRET},message:"Crypto Pay и RollyPay доступны после настройки секретов. xRocket, TON и Telegram Stars остаются отключены."});
+  return reply({ready:rolly||cryptoPay||Boolean(env.BOT_TOKEN),providers:{cryptobot:cryptoPay,rollapay:rolly,sbp:rolly,crypto:rolly,xrocket:false,ton:false,telegram_stars:Boolean(env.BOT_TOKEN)},webhooks:{rollypay:"/webhooks/rollypay",cryptobot:"/webhooks/cryptobot",xrocket:"/webhooks/xrocket"},missing:{rollypay_api_key:!env.ROLLYPAY_API_KEY,rollypay_signing_secret:!env.ROLLYPAY_SIGNING_SECRET,cryptopay_api_token:!env.CRYPTOPAY_API_TOKEN,xrocket_invoice_creation:"not_implemented",xrocket_webhook_secret:!env.XROCKET_WEBHOOK_SECRET},message:"Crypto Pay и RollyPay доступны после настройки секретов. xRocket, TON и Telegram Stars остаются отключены."});
  }
  if(path==="/api/promos"&&request.method==="GET"){
   if(!user||!["owner","admin","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
@@ -1130,14 +1142,28 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
   if(!user)return reply({error:"Необходимо войти через Telegram."},401);
   const d=await body(),method=String(d.method||"").toLowerCase(),amount=Math.round(Number(d.amount)*100)/100;
   if(!Number.isFinite(amount)||amount<10||amount>100000)return reply({error:"Сумма должна быть от 10 до 100 000 ₽."},400);
-  if(!["cryptobot","sbp","crypto"].includes(method))return reply({error:"Этот способ оплаты пока недоступен."},400);
+  if(method==="telegram_stars"&&!Number.isInteger(amount))return reply({error:"Для оплаты Stars укажите целое количество рублей. 1 ⭐ = 1 ₽."},400);
+  if(!["cryptobot","sbp","crypto","telegram_stars"].includes(method))return reply({error:"Этот способ оплаты пока недоступен."},400);
   if(method==="cryptobot"&&!env.CRYPTOPAY_API_TOKEN)return reply({error:"Crypto Pay ещё не настроен в Cloudflare Secrets. Платёж не создан."},503);
   if((method==="sbp"||method==="crypto")&&(!env.ROLLYPAY_API_KEY||!env.ROLLYPAY_SIGNING_SECRET))return reply({error:"RollyPay ещё не настроен в Cloudflare Secrets. Платёж не создан."},503);
-  const provider=method,idem="wts_"+siteHex(crypto.getRandomValues(new Uint8Array(16)));
-  const created=await env.DB.prepare("INSERT INTO payments(provider,telegram_id,amount,currency,status,idempotency_key,expires_at) VALUES(?,?,?,'RUB','pending',?,datetime('now','+1 hour')) RETURNING id").bind(provider,user.telegram_id,amount,idem).first();
+  const provider=method,currency=method==="telegram_stars"?"XTR":"RUB",idem="wts_"+siteHex(crypto.getRandomValues(new Uint8Array(16)));
+  const created=await env.DB.prepare("INSERT INTO payments(provider,telegram_id,amount,currency,status,idempotency_key,expires_at) VALUES(?,?,?,?,'pending',?,datetime('now','+1 hour')) RETURNING id").bind(provider,user.telegram_id,amount,currency,idem).first();
   const paymentId=Number(created?.id||0);if(!paymentId)return reply({error:"Не удалось создать запись платежа."},503);
   try{
    let externalId="",paymentUrl="",providerResult={};
+   if(method==="telegram_stars"){
+    const invoiceLink=await tg(env,"createInvoiceLink",{
+     title:"Пополнение WORLD TG SHOP",
+     description:"Пополнение баланса на "+Math.trunc(amount)+" ₽",
+     payload:String(paymentId),
+     provider_token:"",
+     currency:"XTR",
+     prices:[{label:"Пополнение баланса",amount:Math.trunc(amount)}]
+    });
+    if(typeof invoiceLink!=="string"||!invoiceLink.startsWith("https://t.me/"))throw new Error("Telegram не вернул ссылку на счёт Stars.");
+    await env.DB.prepare("UPDATE payments SET provider_payload=? WHERE id=?").bind(JSON.stringify({invoiceLink,currency:"XTR",stars:Math.trunc(amount)}),paymentId).run();
+    return reply({success:true,paymentId,invoiceLink,paymentUrl:invoiceLink});
+   }
    if(method==="cryptobot"){
     const payload={currency_type:"fiat",fiat:"RUB",amount:amount.toFixed(2),accepted_assets:"USDT,TON,BTC,ETH,LTC,BNB,TRX,USDC",description:"Пополнение WORLD TG SHOP #"+paymentId,payload:String(paymentId),expires_in:3600,allow_comments:false,allow_anonymous:false};
     const response=await fetch("https://pay.crypt.bot/api/createInvoice",{method:"POST",headers:{"content-type":"application/json","Crypto-Pay-API-Token":env.CRYPTOPAY_API_TOKEN},body:JSON.stringify(payload)});
@@ -1275,7 +1301,7 @@ if(path.startsWith("/api/orders/")&&path.endsWith("/delivery")&&request.method==
 }
 if(path==="/api/payment/methods"&&request.method==="GET"){
   const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN);
-  return reply({cryptobot:cryptoPay,sbp:rolly,crypto:rolly,direct_transfer:false,owner_transfer:false,telegram_stars:false});
+  return reply({cryptobot:cryptoPay,sbp:rolly,crypto:rolly,direct_transfer:false,owner_transfer:false,telegram_stars:Boolean(env.BOT_TOKEN)});
  }
  return reply({error:"Раздел ещё переносится на Cloudflare."},503);
 }
@@ -1568,7 +1594,23 @@ export default {
     if (!webhookPathValid) console.warn("telegram_webhook_received_on_alternate_path", path);
     try {
       const update = await request.json();
-      if (update.message) await handleMessage(env, update.message);
+      if (update.pre_checkout_query) {
+        const q = update.pre_checkout_query;
+        const paymentId = Number(q.invoice_payload);
+        const payment = Number.isSafeInteger(paymentId) && paymentId > 0
+          ? await env.DB.prepare("SELECT id,telegram_id,amount,currency,status,expires_at FROM payments WHERE id=? AND provider='telegram_stars'").bind(paymentId).first()
+          : null;
+        const valid = Boolean(payment && Number(payment.telegram_id) === Number(q.from?.id) &&
+          payment.status === "pending" && String(payment.currency).toUpperCase() === "XTR" &&
+          Number(payment.amount) === Number(q.total_amount) && q.currency === "XTR" &&
+          (!payment.expires_at || Date.parse(payment.expires_at) > Date.now()));
+        await tg(env, "answerPreCheckoutQuery", {
+          pre_checkout_query_id: q.id,
+          ok: valid,
+          ...(!valid ? { error_message: "Счёт устарел или не совпадает с суммой. Создайте новый платёж." } : {})
+        });
+      }
+      else if (update.message) await handleMessage(env, update.message);
       else if (update.callback_query) await handleCallback(env, update.callback_query);
       return json({ ok: true });
     } catch (error) {
