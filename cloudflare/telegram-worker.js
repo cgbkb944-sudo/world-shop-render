@@ -1427,6 +1427,30 @@ export default {
       "/telegram/webhook": "/webhooks/telegram"
     };
     const path = webhookAliases[normalizedPath] || normalizedPath;
+    if (path === "/internal/seller-application-notification" && request.method === "POST") {
+      const expected = String(env.SELLER_NOTIFY_SECRET || "");
+      if (!expected || request.headers.get("authorization") !== "Bearer " + expected) return json({error:"Unauthorized"},401);
+      let body;
+      try { body = await request.json(); } catch { return json({error:"Invalid request"},400); }
+      const applicationId = Number(body.application_id);
+      if (!Number.isSafeInteger(applicationId) || applicationId < 1) return json({error:"Invalid application id"},400);
+      const application = await env.DB.prepare("SELECT id,shop_name,telegram_username,categories,min_price,max_price,currency,status FROM seller_applications WHERE id=?").bind(applicationId).first();
+      if (!application) return json({error:"Application not found"},404);
+      if (application.status !== "pending") return json({error:"Application is no longer pending"},409);
+      const message = "📩 НОВАЯ ЗАЯВКА ПРОДАВЦА\n\n" +
+        "№" + application.id + " · " + String(application.shop_name || "").slice(0,80) + "\n" +
+        String(application.telegram_username || "").slice(0,50) + "\n" +
+        "Категории: " + String(application.categories || "").slice(0,180) + "\n" +
+        "Цены: " + Number(application.min_price || 0) + "–" + Number(application.max_price || 0) + " " + String(application.currency || "RUB") +
+        "\n\n/sellerapps\nПринять: /sellerapprove " + application.id + "\nОтклонить: /sellerreject " + application.id;
+      try {
+        await send(env, OWNER_ID, message);
+        return json({ok:true});
+      } catch (notificationError) {
+        console.error("seller_notification_telegram_failed",String(notificationError?.message||notificationError));
+        return json({error:"Telegram notification failed"},502);
+      }
+    }
     if (path.startsWith("/api/") || path === "/health/payments") { try { return await siteApi(request, env); } catch (e) { console.error("site_api_error", String(e?.message || e)); return json({error:"Ошибка базы данных. Попробуйте позже."}, 500); } }
     if ((request.method === "GET" || request.method === "HEAD") && (path === "/health" || path === "/health.json")) {
       let db = false, counts = {};
