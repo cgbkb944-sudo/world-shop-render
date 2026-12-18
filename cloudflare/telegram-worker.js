@@ -35,12 +35,12 @@ async function send(env, chatId, text, replyMarkup) {
 }
 function homeMarkup() {
   return { inline_keyboard: [
-    [{ text: "🚀 ОТКРЫТЬ МАГАЗИН", web_app: { url: APP_URL } }],
-    [{ text: "🛍 Каталог", callback_data: "bot:catalog" }, { text: "📦 Заказы", callback_data: "bot:orders" }],
-    [{ text: "💳 Баланс", callback_data: "bot:balance" }, { text: "👤 Мой профиль", callback_data: "bot:profile" }],
-    [{ text: "⚡ Пополнить", callback_data: "bot:topup" }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
+    [{ text: "✦ ОТКРЫТЬ WORLD TG SHOP", web_app: { url: APP_URL } }],
+    [{ text: "🛍 Каталог товаров", callback_data: "bot:catalog" }, { text: "📦 Мои заказы", callback_data: "bot:orders" }],
+    [{ text: "💳 Мой баланс", callback_data: "bot:balance" }, { text: "👤 Профиль", callback_data: "bot:profile" }],
+    [{ text: "➕ Пополнить", callback_data: "bot:topup" }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
     [{ text: "🎧 Поддержка", callback_data: "bot:support" }, { text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
-    [{ text: "✨ Как это работает", callback_data: "bot:help" }]
+    [{ text: "ℹ️ Помощь и правила", callback_data: "bot:help" }]
   ] };
 }
 async function isMember(env, id) {
@@ -127,7 +127,7 @@ async function redeemTopupPromo(env,userId,rawCode) {
   return {ok:true,amount,message:"На баланс начислено "+amount.toFixed(2)+" ₽."};
 }
 async function screen(env, action, id) {
-  if (action === "home") return { text: "✨ WORLD TG SHOP\n\nТвой цифровой магазин прямо в Telegram.\n\nВыбирай товары, следи за заказами и управляй балансом в одном месте.", markup: homeMarkup() };
+  if (action === "home") return { text: "✦ WORLD TG SHOP\nТВОЙ МАГАЗИН ПРЯМО В TELEGRAM\n\nЦифровые товары, безопасные покупки и поддержка в одном месте.\n\nВыбери нужный раздел ниже или открой Mini App для полного каталога.", markup: homeMarkup() };
   if (action === "profile") return { text: await profileText(env, id), markup: { inline_keyboard: [
     [{ text: "💳 Перейти к балансу", callback_data: "bot:balance" }],
     [{ text: "🚀 Открыть приложение", web_app: { url: APP_URL } }],
