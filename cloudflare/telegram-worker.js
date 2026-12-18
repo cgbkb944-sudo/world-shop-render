@@ -39,8 +39,8 @@ function homeMarkup(isAdmin = false) {
     [{ text: "✦ ОТКРЫТЬ WORLD TG SHOP", web_app: { url: APP_URL } }],
     [{ text: "🛍 Каталог товаров", callback_data: "bot:catalog" }, { text: "📦 Мои заказы", callback_data: "bot:orders" }],
     [{ text: "💳 Мой баланс", callback_data: "bot:balance" }, { text: "👤 Профиль", callback_data: "bot:profile" }],
-    [{ text: "➕ Пополнить", callback_data: "bot:topup" }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
-    [{ text: "🎧 Поддержка", callback_data: "bot:support" }, { text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
+    [{ text: "➕ Пополнить", web_app: { url: APP_URL + "?tab=topup" } }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
+    [{ text: "🎧 Поддержка", web_app: { url: APP_URL + "?tab=support" } }, { text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
     [{ text: "ℹ️ Помощь и правила", callback_data: "bot:help" }]
   ];
   if (isAdmin) rows.splice(1, 0, [{ text: "🛠 Панель управления", url: ADMIN_URL }]);
@@ -139,8 +139,8 @@ async function screen(env, action, id) {
   if (action === "balance") {
     const u = await env.DB.prepare("SELECT balance,seller_balance FROM users WHERE telegram_id=?").bind(id).first() || {};
     return { text: "💳 ВАШ БАЛАНС\n\nБаланс покупателя: " + Number(u.balance || 0).toFixed(2) + " ₽\nБаланс продавца: " + Number(u.seller_balance || 0).toFixed(2) + " ₽\n\nВыберите действие:", markup: { inline_keyboard: [
-      [{ text: "➕ Пополнить баланс", callback_data: "bot:topup" }, { text: "📜 История операций", callback_data: "bot:history" }],
-      [{ text: "🚀 Все способы пополнения", web_app: { url: APP_URL } }],
+      [{ text: "➕ Пополнить баланс", web_app: { url: APP_URL + "?tab=topup" } }, { text: "📜 История операций", callback_data: "bot:history" }],
+      [{ text: "🚀 Все способы пополнения", web_app: { url: APP_URL + "?tab=topup" } }],
       [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
     ] } };
   }
@@ -182,14 +182,14 @@ async function screen(env, action, id) {
     return { text: "📜 ИСТОРИЯ ОПЕРАЦИЙ\n\n" + (lines.join("\n") || "Операций пока нет."), markup: { inline_keyboard: [[{ text: "⬅️ К балансу", callback_data: "bot:balance" }]] } };
   }
   if (action === "topup") return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВ приложении доступны подключённые способы оплаты и проверка платежа.", markup: { inline_keyboard: [
-    [{ text: "💳 Перейти к пополнению", web_app: { url: APP_URL } }],
+    [{ text: "💳 Перейти к пополнению", web_app: { url: APP_URL + "?tab=topup" } }],
     [{ text: "⬅️ К балансу", callback_data: "bot:balance" }]
   ] } };
   if (action === "promo") return { text: "🎟 АКТИВАЦИЯ ПРОМОКОДА\n\nОтправьте команду в таком формате:\n/promo ВАШ_КОД\n\nОдин Telegram-аккаунт может активировать только один промокод за 24 часа. Промокоды на скидку при покупке вводятся при оформлении заказа.", markup: { inline_keyboard: [
     [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
   ] } };
   if (action === "support") return { text: "🆘 ПОДДЕРЖКА\n\nНапишите сюда сообщение с описанием проблемы. Укажите номер заказа или платежа, если он есть. Также можно открыть поддержку в приложении.", markup: { inline_keyboard: [
-    [{ text: "💬 Открыть поддержку", web_app: { url: APP_URL } }],
+    [{ text: "💬 Открыть поддержку", web_app: { url: APP_URL + "?tab=support" } }],
     [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
   ] } };
   return { text: "ℹ️ ПОМОЩЬ WORLD TG SHOP\n\n🛍 Каталог — доступные товары.\n💳 Баланс — баланс и история.\n➕ Пополнение — способы оплаты.\n🎟 Промокод — команда /promo КОД (один раз в 24 часа).\n📦 Заказы — последние покупки.\n👤 Профиль — ваши данные.\n🆘 Поддержка — помощь по оплате и заказам.", markup: homeMarkup() };
