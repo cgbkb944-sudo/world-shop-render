@@ -2,6 +2,7 @@ const OWNER_ID = "8127900151";
 const CHANNEL = "@world_tg_shop";
 const APP_URL = "https://world-tg-miniapp.worldtgshop.workers.dev/";
 const SITE_URL = "https://world-tg-site.worldtgshop.workers.dev/";
+const ADMIN_URL = "https://world-tg-admin.worldtgshop.workers.dev/";
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8" } });
@@ -33,15 +34,17 @@ async function send(env, chatId, text, replyMarkup) {
     disable_web_page_preview: true
   });
 }
-function homeMarkup() {
-  return { inline_keyboard: [
+function homeMarkup(isAdmin = false) {
+  const rows = [
     [{ text: "✦ ОТКРЫТЬ WORLD TG SHOP", web_app: { url: APP_URL } }],
     [{ text: "🛍 Каталог товаров", callback_data: "bot:catalog" }, { text: "📦 Мои заказы", callback_data: "bot:orders" }],
     [{ text: "💳 Мой баланс", callback_data: "bot:balance" }, { text: "👤 Профиль", callback_data: "bot:profile" }],
     [{ text: "➕ Пополнить", callback_data: "bot:topup" }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
     [{ text: "🎧 Поддержка", callback_data: "bot:support" }, { text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
     [{ text: "ℹ️ Помощь и правила", callback_data: "bot:help" }]
-  ] };
+  ];
+  if (isAdmin) rows.splice(1, 0, [{ text: "🛠 Панель управления", url: ADMIN_URL }]);
+  return { inline_keyboard: rows };
 }
 async function isMember(env, id) {
   try {
@@ -127,7 +130,7 @@ async function redeemTopupPromo(env,userId,rawCode) {
   return {ok:true,amount,message:"На баланс начислено "+amount.toFixed(2)+" ₽."};
 }
 async function screen(env, action, id) {
-  if (action === "home") return { text: "✦ WORLD TG SHOP\nТВОЙ МАГАЗИН ПРЯМО В TELEGRAM\n\nЦифровые товары, безопасные покупки и поддержка в одном месте.\n\nВыбери нужный раздел ниже или открой Mini App для полного каталога.", markup: homeMarkup() };
+  if (action === "home") { const account = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first(); return { text: "✦ WORLD TG SHOP\nТВОЙ МАГАЗИН ПРЯМО В TELEGRAM\n\nЦифровые товары, безопасные покупки и поддержка в одном месте.\n\nВыбери нужный раздел ниже или открой Mini App для полного каталога.", markup: homeMarkup(["owner","admin"].includes(account?.role)) }; }
   if (action === "profile") return { text: await profileText(env, id), markup: { inline_keyboard: [
     [{ text: "💳 Перейти к балансу", callback_data: "bot:balance" }],
     [{ text: "🚀 Открыть приложение", web_app: { url: APP_URL } }],
