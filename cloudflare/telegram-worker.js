@@ -1514,7 +1514,7 @@ export default {
           const expectedUrl = "https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
           telegramBot = await tg(env, "getMe");
           let current = await tg(env, "getWebhookInfo");
-          if (current.url !== expectedUrl) {
+          if (current.url !== expectedUrl && url.hostname === "world-tg-bot.worldtgshop.workers.dev") {
             await tg(env, "setWebhook", {
               url: expectedUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
               allowed_updates: ["message", "callback_query", "pre_checkout_query"],
