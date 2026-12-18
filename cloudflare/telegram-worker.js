@@ -583,7 +583,7 @@ async function handleCallback(env, query) {
 async function setupWebhook(request, env, url) {
   if (!env.TELEGRAM_WEBHOOK_SECRET || request.headers.get("x-setup-secret") !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
   if (!env.BOT_TOKEN) return json({ error: "BOT_TOKEN secret is missing" }, 503);
-  const hookUrl = url.origin + "/webhooks/telegram";
+  const hookUrl = "https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
   await tg(env, "setWebhook", {
     url: hookUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
     allowed_updates: ["message", "callback_query", "pre_checkout_query"],
@@ -1511,10 +1511,10 @@ export default {
       let webhookConfigured = false, webhookInfo = null, telegramBot = null, telegramError = null;
       if (env.BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET) {
         try {
-          const expectedUrl = url.origin + "/webhooks/telegram";
+          const expectedUrl = "https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
           telegramBot = await tg(env, "getMe");
           let current = await tg(env, "getWebhookInfo");
-          if (current.url !== expectedUrl || url.searchParams.get("repair") === "1") {
+          if (current.url !== expectedUrl) {
             await tg(env, "setWebhook", {
               url: expectedUrl, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
               allowed_updates: ["message", "callback_query", "pre_checkout_query"],
