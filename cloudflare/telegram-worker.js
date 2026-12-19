@@ -815,7 +815,7 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
    if(!Number(result?.[0]?.meta?.changes||0))return reply({error:"Код уже использован или просрочен."},400);
    return reply({success:true,type:"topup",amount:Number(topup.amount)});
   }
-  const activation=await env.DB.prepare("SELECT role FROM activation_keys WHERE key_hash=? AND used_by IS NULL").bind(hash).first();
+  const activation=await env.DB.prepare("SELECT role FROM activation_keys WHERE key_hash=? AND used_by IS NULL AND used_at IS NULL AND NOT EXISTS(SELECT 1 FROM staff_registration_requests r WHERE r.activation_key_hash=activation_keys.key_hash AND r.status='pending')").bind(hash).first();
   if(!activation)return reply({error:"Неверный, использованный или просроченный ключ."},400);
   if(user.role==="owner")return reply({error:"У владельца уже есть максимальные права."},400);
   const result=await env.DB.batch([
@@ -1472,6 +1472,13 @@ export default {
           await env.DB.prepare("UPDATE seller_applications SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND owner_notified_at IS NULL").bind(a.id).run();
         }catch(e){console.error("seller_notification_retry_failed",a.id,String(e?.message||e));}
       }
+      const pendingStaff=await env.DB.prepare("SELECT r.id,r.role,a.email,a.telegram_username FROM staff_registration_requests r JOIN staff_accounts a ON a.id=r.staff_account_id WHERE r.status='pending' AND r.owner_notified_at IS NULL ORDER BY r.created_at ASC LIMIT 10").all();
+      for(const r of pendingStaff.results||[]){
+       try{
+        await send(env,OWNER_ID,"📩 НОВАЯ ЗАЯВКА СОТРУДНИКА WORLD TG SHOP\n\nЗаявка: #"+r.id+"\nTelegram: @"+String(r.telegram_username||"").replace(/^@/,"")+"\nПочта: "+r.email+"\nРоль: "+r.role+"\nКлюч: действителен, зарезервирован\nСтатус: ожидает решения владельца\n\nПароль не отображается и хранится в виде хеша.",{inline_keyboard:[[{text:"✅ Одобрить",callback_data:"staffreg:approve:"+r.id},{text:"❌ Отклонить",callback_data:"staffreg:reject:"+r.id}]]});
+        await env.DB.prepare("UPDATE staff_registration_requests SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND owner_notified_at IS NULL").bind(r.id).run();
+       }catch(e){console.error("staff_registration_notification_retry_failed",r.id,String(e?.message||e));}
+      }
       const pendingTickets=await env.DB.prepare("SELECT t.id,t.user_id,u.username,(SELECT body FROM support_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message FROM support_tickets t LEFT JOIN users u ON u.telegram_id=t.user_id WHERE t.owner_notified_at IS NULL AND t.status<>'closed' ORDER BY t.updated_at ASC LIMIT 10").all();
       for(const t of pendingTickets.results||[]){
         try{
@@ -1506,6 +1513,24 @@ export default {
       "/telegram/webhook": "/webhooks/telegram"
     };
     const path = webhookAliases[normalizedPath] || normalizedPath;
+    if (path === "/internal/staff-registration-notification" && request.method === "POST") {
+      if (url.hostname !== "world-tg-bot.internal") return json({error:"Not found"},404);
+      let body={};try{body=await request.json()}catch{return json({error:"Invalid request"},400);}
+      const requestId=Number(body.request_id);
+      if(!Number.isSafeInteger(requestId)||requestId<1)return json({error:"Invalid request id"},400);
+      const r=await env.DB.prepare("SELECT r.id,r.role,r.status,r.owner_notified_at,a.email,a.telegram_username FROM staff_registration_requests r JOIN staff_accounts a ON a.id=r.staff_account_id WHERE r.id=?").bind(requestId).first();
+      if(!r)return json({error:"Request not found"},404);
+      if(r.status!=="pending")return json({error:"Request is no longer pending"},409);
+      if(r.owner_notified_at)return json({ok:true,already_notified:true});
+      const message="📩 НОВАЯ ЗАЯВКА СОТРУДНИКА WORLD TG SHOP\n\n"+
+       "Заявка: #"+r.id+"\nTelegram: @"+String(r.telegram_username||"").replace(/^@/,"")+"\nПочта: "+r.email+"\nРоль: "+r.role+"\nКлюч: действителен, зарезервирован\nСтатус: ожидает решения владельца\n\nПароль не отображается и хранится в виде хеша.";
+      await send(env,OWNER_ID,message,{inline_keyboard:[[
+       {text:"✅ Одобрить",callback_data:"staffreg:approve:"+r.id},
+       {text:"❌ Отклонить",callback_data:"staffreg:reject:"+r.id}
+      ]]});
+      await env.DB.prepare("UPDATE staff_registration_requests SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND owner_notified_at IS NULL").bind(requestId).run();
+      return json({ok:true});
+    }
     if (path === "/internal/seller-application-notification" && request.method === "POST") {
       if (url.hostname !== "world-tg-bot.internal") return json({error:"Not found"},404);
       let body;
