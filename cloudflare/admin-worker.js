@@ -145,7 +145,7 @@ export default {
    }
    return reply({error:"Неверная почта или пароль. Заявка должна быть одобрена владельцем."},401);
   }
-  if(url.pathname==="/api/logout"&&request.method==="POST")return reply({success:true},200,{"set-cookie":setCookie("",0)+"; wts_staff_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"});
+  if(url.pathname==="/api/logout"&&request.method==="POST"){const staffCookie=!!getNamedCookie(request,"wts_staff_session");return reply({success:true},200,{"set-cookie":staffCookie?"wts_staff_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0":setCookie("",0)});}
   if(url.pathname==="/"||url.pathname==="/index.html")return new Response(pageHtml(),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","content-security-policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}});
   if(!url.pathname.startsWith("/api/"))return reply({error:"Not found"},404);
   const admin=await session(request,env);if(!admin)return reply({error:"Требуется вход в панель управления."},401);
