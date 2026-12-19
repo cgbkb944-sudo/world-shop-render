@@ -1488,13 +1488,6 @@ export default {
         await env.DB.prepare("UPDATE staff_registration_requests SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND owner_notified_at IS NULL").bind(r.id).run();
        }catch(e){console.error("staff_registration_notification_retry_failed",r.id,String(e?.message||e));}
       }
-      const pendingStaff=await env.DB.prepare("SELECT r.id,r.role,a.email,a.telegram_username FROM staff_registration_requests r JOIN staff_accounts a ON a.id=r.staff_account_id WHERE r.status='pending' AND r.owner_notified_at IS NULL ORDER BY r.created_at ASC LIMIT 10").all();
-      for(const r of pendingStaff.results||[]){
-       try{
-        await send(env,OWNER_ID,"📩 НОВАЯ ЗАЯВКА СОТРУДНИКА WORLD TG SHOP\n\nЗаявка: #"+r.id+"\nTelegram: @"+String(r.telegram_username||"").replace(/^@/,"")+"\nПочта: "+r.email+"\nРоль: "+r.role+"\nКлюч: действителен, зарезервирован\nСтатус: ожидает решения владельца\n\nПароль не отображается и хранится в виде хеша.",{inline_keyboard:[[{text:"✅ Одобрить",callback_data:"staffreg:approve:"+r.id},{text:"❌ Отклонить",callback_data:"staffreg:reject:"+r.id}]]});
-        await env.DB.prepare("UPDATE staff_registration_requests SET owner_notified_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND owner_notified_at IS NULL").bind(r.id).run();
-       }catch(e){console.error("staff_registration_notification_retry_failed",r.id,String(e?.message||e));}
-      }
       const pendingTickets=await env.DB.prepare("SELECT t.id,t.user_id,u.username,(SELECT body FROM support_messages m WHERE m.ticket_id=t.id ORDER BY m.id DESC LIMIT 1) AS last_message FROM support_tickets t LEFT JOIN users u ON u.telegram_id=t.user_id WHERE t.owner_notified_at IS NULL AND t.status<>'closed' ORDER BY t.updated_at ASC LIMIT 10").all();
       for(const t of pendingTickets.results||[]){
         try{
