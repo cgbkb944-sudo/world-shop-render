@@ -447,6 +447,15 @@ async function handleMessage(env, message) {
   const text = String(message.text || "").trim();
   const command = (text.split(/\s+/)[0] || "").split("@")[0].toLowerCase();
 
+  if(command==="/staffkey"){
+   if(String(id)!==OWNER_ID){await send(env,chatId,"⛔ Команда доступна только владельцу.");return;}
+   const role=String(text.split(/\s+/)[1]||"").toLowerCase();
+   if(!["admin","seller","support"].includes(role)){await send(env,chatId,"Использование: /staffkey admin, /staffkey seller или /staffkey support");return;}
+   const bytes=crypto.getRandomValues(new Uint8Array(9)),key="WTS-"+role.toUpperCase()+"-"+[...bytes].map(x=>x.toString(16).padStart(2,"0")).join("").toUpperCase(),hash=siteHex(await siteSha(key));
+   await env.DB.prepare("INSERT INTO activation_keys(key_hash,role,created_by) VALUES(?,?,?)").bind(hash,role,Number(OWNER_ID)).run();
+   await send(env,chatId,"🔐 НОВЫЙ ОДНОРАЗОВЫЙ КЛЮЧ СОТРУДНИКА\n\nРоль: "+role+"\nКлюч: "+key+"\n\nИспользуйте его в форме регистрации панели. После отправки заявки ключ будет зарезервирован, а после одобрения станет использованным.");
+   return;
+  }
   if(command==="/cancel"){await deleteBotSetting(env,"broadcast_mode_"+id);await deleteBotSetting(env,"broadcast_draft_"+id);await send(env,chatId,"Черновик отменён.");return;}
   if(["/promocreate","/promos"].includes(command)){if(await handlePromoAdminCommand(env,chatId,id,command,text))return;}
   if(command==="/report"||command==="/salesreport"||command==="/reportyesterday"){
