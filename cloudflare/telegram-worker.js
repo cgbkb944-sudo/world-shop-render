@@ -549,11 +549,42 @@ async function handleMessage(env, message) {
     await send(env,chatId,"✅ Сообщение передано владельцу. Ответ придёт сюда и появится в поддержке Mini App.",homeMarkup());
   }
 }
+async function handleStaffRegistrationCallback(env,query,id){
+ const chatId=query.message?.chat?.id;
+ if(String(id)!==OWNER_ID){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Только владелец может принимать это решение.",show_alert:true});return;}
+ const parts=String(query.data||"").split(":");
+ const action=parts[1],requestId=Number(parts[2]||0);
+ if(!["approve","reject"].includes(action)||!Number.isSafeInteger(requestId)||requestId<1){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Некорректная заявка.",show_alert:true});return;}
+ const r=await env.DB.prepare("SELECT r.id,r.staff_account_id,r.activation_key_hash,r.role,a.email,a.telegram_username FROM staff_registration_requests r JOIN staff_accounts a ON a.id=r.staff_account_id WHERE r.id=? AND r.status='pending'").bind(requestId).first();
+ if(!r){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Заявка уже обработана или не найдена.",show_alert:true});return;}
+ if(action==="reject"){
+  const result=await env.DB.batch([
+   env.DB.prepare("UPDATE staff_registration_requests SET status='rejected',decided_at=CURRENT_TIMESTAMP,decided_by=? WHERE id=? AND status='pending'").bind(Number(OWNER_ID),requestId),
+   env.DB.prepare("UPDATE staff_accounts SET status='rejected',rejected_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").bind(r.staff_account_id)
+  ]);
+  if(!Number(result?.[0]?.meta?.changes||0)||!Number(result?.[1]?.meta?.changes||0)){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Не удалось отклонить заявку.",show_alert:true});return;}
+  await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Заявка отклонена."});
+  await tg(env,"editMessageText",{chat_id:chatId,message_id:query.message.message_id,text:"❌ ЗАЯВКА СОТРУДНИКА ОТКЛОНЕНА\n\n"+r.telegram_username+" · "+r.email+"\nРоль: "+r.role+"\nНомер: #"+requestId,disable_web_page_preview:true});
+  return;
+ }
+ const result=await env.DB.batch([
+  env.DB.prepare("UPDATE staff_registration_requests SET status='approved',decided_at=CURRENT_TIMESTAMP,decided_by=? WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM activation_keys WHERE key_hash=? AND used_by IS NULL AND used_at IS NULL)").bind(Number(OWNER_ID),requestId,r.activation_key_hash),
+  env.DB.prepare("UPDATE activation_keys SET used_at=CURRENT_TIMESTAMP WHERE key_hash=? AND used_by IS NULL AND used_at IS NULL AND EXISTS(SELECT 1 FROM staff_registration_requests WHERE id=? AND status='approved')").bind(r.activation_key_hash,requestId),
+  env.DB.prepare("UPDATE staff_accounts SET status='active',approved_at=CURRENT_TIMESTAMP,approved_by=? WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM staff_registration_requests WHERE id=? AND status='approved') AND EXISTS(SELECT 1 FROM activation_keys WHERE key_hash=? AND used_by IS NULL AND used_at IS NOT NULL)").bind(Number(OWNER_ID),r.staff_account_id,requestId,r.activation_key_hash)
+ ]);
+ if(!Number(result?.[0]?.meta?.changes||0)||!Number(result?.[1]?.meta?.changes||0)||!Number(result?.[2]?.meta?.changes||0)){
+  await env.DB.prepare("UPDATE staff_registration_requests SET status='pending',decided_at=NULL,decided_by=NULL WHERE id=? AND status='approved' AND NOT EXISTS(SELECT 1 FROM staff_accounts WHERE id=? AND status='active')").bind(requestId,r.staff_account_id).run();
+  await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Ключ уже использован или не удалось активировать аккаунт.",show_alert:true});return;
+ }
+ await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Аккаунт активирован."});
+ await tg(env,"editMessageText",{chat_id:chatId,message_id:query.message.message_id,text:"✅ АККАУНТ СОТРУДНИКА АКТИВИРОВАН\n\n"+r.telegram_username+" · "+r.email+"\nРоль: "+r.role+"\nНомер: #"+requestId+"\n\nВладелец может самостоятельно написать пользователю в Telegram.",disable_web_page_preview:true});
+}
 async function handleCallback(env, query) {
   const id = await upsertUser(env, query.from);
   const chatId = query.message?.chat?.id;
   const action = String(query.data || "").replace(/^bot:/, "");
   if (!chatId) return;
+  if(String(query.data||"").startsWith("staffreg:")){await handleStaffRegistrationCallback(env,query,id);return;}
   if (action === "check_subscription") {
     if (String(id) !== OWNER_ID && env.SUBSCRIPTION_GATE !== "false" && !(await isMember(env, id))) {
       await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Подписка пока не найдена. Подпишитесь и попробуйте ещё раз.", show_alert: true });
