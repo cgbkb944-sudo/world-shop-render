@@ -82,3 +82,11 @@ Sellers choose **Цифровой ключ** in the website or Telegram Mini App
 The old `roblox_account` and `telegram_account` credential-based product types are blocked for new listings and purchases. Existing rows are preserved; they are not automatically deleted or rewritten.
 
 Legacy Google/PlayStation/Roblox/Telegram account types are excluded from the public catalog and blocked for new listings and purchases. Existing database rows are preserved.
+
+## Service order escrow and disputes
+
+The additive migration `migrations/20261220_service_order_escrow.sql` creates the escrow state and one-message Telegram workflow draft tables. It has been applied to the production D1 database.
+
+Sellers may publish `service_task` listings for permitted consultations and services. The Mini App listing form includes a description field. Orders of this type debit the buyer immediately but do not credit the seller or the shop commission until buyer confirmation or the owner's decision. Sellers send `/service_done ORDER_ID` to the bot and then attach a screenshot. The buyer receives confirm/reject buttons; rejection requires a reason and sends the reason plus the seller's screenshot to the owner. The owner resolves the dispute with the bot's release/refund buttons. State transitions are conditional and idempotent. Ordinary products keep the existing settlement flow.
+
+Do not use this workflow for KYC/AML circumvention, identity checks performed on another person's behalf, account transfers, passwords, one-time codes, recovery codes, or identity documents. Buyers must complete any identity or account verification themselves through the provider's official flow.
