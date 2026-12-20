@@ -39,7 +39,7 @@ function homeMarkup(isAdmin = false) {
     [{ text: "✦ ОТКРЫТЬ WORLD TG SHOP", web_app: { url: APP_URL } }],
     [{ text: "🛍 Каталог товаров", callback_data: "bot:catalog" }, { text: "📦 Мои заказы", callback_data: "bot:orders" }],
     [{ text: "💳 Мой баланс", callback_data: "bot:balance" }, { text: "👤 Профиль", callback_data: "bot:profile" }],
-    [{ text: "➕ Пополнить", web_app: { url: APP_URL + "?tab=topup" } }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
+    [{ text: "➕ Пополнить", callback_data: "bot:topup" }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
     [{ text: "🎧 Поддержка", web_app: { url: APP_URL + "?tab=support" } }, { text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
     [{ text: "ℹ️ Помощь и правила", callback_data: "bot:help" }]
   ];
@@ -129,6 +129,24 @@ async function redeemTopupPromo(env,userId,rawCode) {
   const amount=Number(promo.value);
   return {ok:true,amount,message:"На баланс начислено "+amount.toFixed(2)+" ₽."};
 }
+async function createBotStarsTopup(env,chatId,userId,rawAmount){
+ const amount=Number(rawAmount);
+ if(!Number.isSafeInteger(amount)||amount<10||amount>100000){await send(env,chatId,"⚠️ Сумма должна быть целым числом от 10 до 100 000 ₽.");return;}
+ const idempotency="bot_"+crypto.randomUUID();
+ const created=await env.DB.prepare("INSERT INTO payments(provider,telegram_id,amount,currency,status,idempotency_key,expires_at) VALUES('telegram_stars',?,?,'XTR','pending',?,datetime('now','+1 hour')) RETURNING id").bind(userId,amount,idempotency).first();
+ const paymentId=Number(created?.id||0);
+ if(!paymentId){await send(env,chatId,"Не удалось создать платёж. Баланс не изменён. Попробуйте позже.");return;}
+ try{
+  const invoiceLink=await tg(env,"createInvoiceLink",{title:"Пополнение WORLD TG SHOP",description:"Пополнение баланса на "+amount+" ₽",payload:String(paymentId),provider_token:"",currency:"XTR",prices:[{label:"Пополнение баланса",amount}]});
+  if(typeof invoiceLink!=="string"||!invoiceLink.startsWith("https://t.me/"))throw new Error("Telegram не вернул ссылку на счёт Stars.");
+  await env.DB.prepare("UPDATE payments SET provider_payload=? WHERE id=? AND status='pending'").bind(JSON.stringify({invoiceLink,currency:"XTR",stars:amount,source:"telegram_bot"}),paymentId).run();
+  await send(env,chatId,"⭐ СЧЁТ НА ПОПОЛНЕНИЕ\n\nСумма: "+amount+" ⭐\nЗачисление: "+amount+" ₽\nНомер платежа: #"+paymentId+"\n\nБаланс пополнится автоматически после подтверждения оплаты Telegram.",{inline_keyboard:[[{text:"⭐ Оплатить "+amount+" Stars",url:invoiceLink}],[{text:"💳 Проверить баланс",callback_data:"bot:balance"}]]});
+ }catch(error){
+  await env.DB.prepare("UPDATE payments SET status='failed',provider_payload=? WHERE id=? AND status='pending'").bind(JSON.stringify({error:"invoice_creation_failed"}),paymentId).run().catch(()=>{});
+  console.error("bot_stars_invoice_failed",paymentId,String(error?.message||error));
+  await send(env,chatId,"Не удалось создать счёт Telegram Stars. Деньги не списаны. Попробуйте ещё раз позже.");
+ }
+}
 async function screen(env, action, id) {
   if (action === "home") { const account = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first(); return { text: "✦ WORLD TG SHOP\nТВОЙ МАГАЗИН ПРЯМО В TELEGRAM\n\nЦифровые товары, безопасные покупки и поддержка в одном месте.\n\nВыбери нужный раздел ниже или открой Mini App для полного каталога.", markup: homeMarkup(["owner","admin"].includes(account?.role)) }; }
   if (action === "profile") return { text: await profileText(env, id), markup: { inline_keyboard: [
@@ -139,8 +157,8 @@ async function screen(env, action, id) {
   if (action === "balance") {
     const u = await env.DB.prepare("SELECT balance,seller_balance FROM users WHERE telegram_id=?").bind(id).first() || {};
     return { text: "💳 ВАШ БАЛАНС\n\nБаланс покупателя: " + Number(u.balance || 0).toFixed(2) + " ₽\nБаланс продавца: " + Number(u.seller_balance || 0).toFixed(2) + " ₽\n\nВыберите действие:", markup: { inline_keyboard: [
-      [{ text: "➕ Пополнить баланс", web_app: { url: APP_URL + "?tab=topup" } }, { text: "📜 История операций", callback_data: "bot:history" }],
-      [{ text: "🚀 Все способы пополнения", web_app: { url: APP_URL + "?tab=topup" } }],
+      [{ text: "➕ Пополнить баланс", callback_data: "bot:topup" }, { text: "📜 История операций", callback_data: "bot:history" }],
+      [{ text: "⭐ Пополнить через Telegram Stars", callback_data: "bot:topup" }],
       [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
     ] } };
   }
@@ -181,8 +199,9 @@ async function screen(env, action, id) {
     const lines = (q.results || []).map(t => "• " + (t.description || t.type) + ": " + (Number(t.amount) > 0 ? "+" : "") + Number(t.amount).toFixed(2) + " ₽");
     return { text: "📜 ИСТОРИЯ ОПЕРАЦИЙ\n\n" + (lines.join("\n") || "Операций пока нет."), markup: { inline_keyboard: [[{ text: "⬅️ К балансу", callback_data: "bot:balance" }]] } };
   }
-  if (action === "topup") return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВ приложении доступны подключённые способы оплаты и проверка платежа.", markup: { inline_keyboard: [
-    [{ text: "💳 Перейти к пополнению", web_app: { url: APP_URL + "?tab=topup" } }],
+  if (action === "topup") return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВыберите сумму. Оплата проходит через официальный счёт Telegram Stars.\n\nКурс: 1 ⭐ = 1 ₽. Минимум 10 ₽. Для своей суммы отправьте /topup 250.", markup: { inline_keyboard: [
+    [{ text: "⭐ 100 ₽", callback_data: "bot:topup:100" }, { text: "⭐ 300 ₽", callback_data: "bot:topup:300" }],
+    [{ text: "⭐ 500 ₽", callback_data: "bot:topup:500" }, { text: "⭐ 1 000 ₽", callback_data: "bot:topup:1000" }],
     [{ text: "⬅️ К балансу", callback_data: "bot:balance" }]
   ] } };
   if (action === "promo") return { text: "🎟 АКТИВАЦИЯ ПРОМОКОДА\n\nОтправьте команду в таком формате:\n/promo ВАШ_КОД\n\nОдин Telegram-аккаунт может активировать только один промокод за 24 часа. Промокоды на скидку при покупке вводятся при оформлении заказа.", markup: { inline_keyboard: [
@@ -490,6 +509,13 @@ async function handleMessage(env, message) {
   if(text&&!text.startsWith("/")&&await captureBroadcastMessage(env,message,id,text))return;
   if(command==="/exportusers"){if(message.chat.type!=="private"||String(chatId)!==String(id)){await send(env,chatId,"⛔ Команду выгрузки можно использовать только в личном чате с ботом.");return;}await exportUsersCsv(env,chatId,id);return;}  if(command==="/reply"){const parts=text.split(/\s+/),ticketId=Number(parts[1]),answer=parts.slice(2).join(" ").trim();if(String(id)!==OWNER_ID){await send(env,chatId,"Эта команда доступна только владельцу магазина.");return;}if(!Number.isSafeInteger(ticketId)||ticketId<1||!answer){await send(env,chatId,"Формат: /reply НОМЕР_ОБРАЩЕНИЯ текст ответа");return;}const t=await env.DB.prepare("SELECT id,user_id FROM support_tickets WHERE id=?").bind(ticketId).first();if(!t){await send(env,chatId,"Обращение не найдено.");return;}await env.DB.prepare("INSERT INTO support_messages(ticket_id,sender_id,sender_role,body) VALUES(?,?,'owner',?)").bind(ticketId,id,answer.slice(0,4000)).run();await env.DB.prepare("UPDATE support_tickets SET status='human',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(ticketId).run();await send(env,t.user_id,"💬 Ответ поддержки по обращению #"+ticketId+":\n\n"+answer.slice(0,3900),homeMarkup());await send(env,chatId,"✅ Ответ отправлен и сохранён в Mini App.");return;}
   if(["/sellerapps","/sellerapprove","/sellerreject"].includes(command)){await handleSellerAdminCommand(env,chatId,id,command,text);return;}
+  if(command==="/topup"){
+   if(message.chat.type!=="private"){await send(env,chatId,"Откройте личный чат с @World_tg_shop_bot, чтобы безопасно пополнить баланс.");return;}
+   if(!(await requireMembership(env,id,chatId)))return;
+   const amount=text.split(/\s+/)[1];
+   if(amount){await createBotStarsTopup(env,chatId,id,amount);return;}
+   const view=await screen(env,"topup",id);await send(env,chatId,view.text,view.markup);return;
+  }
   if(command==="/promo"){
     if(!(await requireMembership(env,id,chatId)))return;
     const code=text.split(/\s+/)[1]||"";
@@ -523,6 +549,7 @@ async function handleMessage(env, message) {
           { command: "shop", description: "Открыть магазин" },
           { command: "profile", description: "Профиль и оба баланса" },
           { command: "balance", description: "Проверить баланс" },
+    { command: "topup", description: "Пополнить баланс через Telegram Stars" },
           { command: "orders", description: "Мои заказы" },
           { command: "help", description: "Помощь" },
           { command: "support", description: "Поддержка" },
@@ -611,6 +638,7 @@ async function handleCallback(env, query) {
     return;
   }
   if(action==="apply"){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Готовим персональную ссылку…"});await createSellerApplicationLink(env,id,chatId);return;}
+  if(action.startsWith("topup:")){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Создаём счёт Telegram Stars…"});await createBotStarsTopup(env,chatId,id,action.slice(6));return;}
   const allowed = ["home", "profile", "balance", "catalog", "topup", "promo", "history", "help", "support", "orders", "unavailable"];
   if (!allowed.includes(action) && !action.startsWith("product:")) {
     await tg(env, "answerCallbackQuery", { callback_query_id: query.id, text: "Неизвестный раздел." });
@@ -634,6 +662,7 @@ async function setupWebhook(request, env, url) {
     { command: "shop", description: "Открыть магазин" },
     { command: "profile", description: "Профиль и оба баланса" },
     { command: "balance", description: "Проверить баланс" },
+    { command: "topup", description: "Пополнить баланс через Telegram Stars" },
     { command: "orders", description: "Мои заказы" },
     { command: "help", description: "Помощь" },
     { command: "support", description: "Поддержка" }, { command: "apply", description: "Заявка продавца" }, { command: "promo", description: "Активировать промокод" }
@@ -1501,7 +1530,7 @@ export default {
       const expectedUrl="https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
       const current=await tg(env,"getWebhookInfo");
       if(current.url!==expectedUrl) await tg(env,"setWebhook",{url:expectedUrl,secret_token:env.TELEGRAM_WEBHOOK_SECRET,allowed_updates:["message","callback_query","pre_checkout_query"],drop_pending_updates:false});
-      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"},{command:"promo",description:"Активировать промокод"}]});
+      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"topup",description:"Пополнить баланс через Telegram Stars"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"},{command:"promo",description:"Активировать промокод"}]});
     } catch(error) { console.error("webhook_scheduled_setup_failed",String(error?.message||error)); }
   },
   async fetch(request, env) {
@@ -1625,6 +1654,7 @@ export default {
             { command: "shop", description: "Открыть магазин" },
             { command: "profile", description: "Профиль и оба баланса" },
             { command: "balance", description: "Проверить баланс" },
+    { command: "topup", description: "Пополнить баланс через Telegram Stars" },
             { command: "orders", description: "Мои заказы" },
             { command: "help", description: "Помощь" },
             { command: "support", description: "Поддержка" },
