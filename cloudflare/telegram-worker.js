@@ -561,7 +561,8 @@ async function handleMessage(env, message) {
           { command: "help", description: "Помощь" },
           { command: "support", description: "Поддержка" },
           { command: "apply", description: "Заявка продавца" },
-          { command: "promo", description: "Активировать промокод" },\n    { command: "service_done", description: "Отправить результат услуги и скриншот" }
+          { command: "promo", description: "Активировать промокод" },
+    { command: "service_done", description: "Отправить результат услуги и скриншот" }
         ] });
       } catch (menuError) {
         console.warn("telegram_miniapp_menu_refresh_failed", String(menuError?.message || menuError));
@@ -673,7 +674,8 @@ async function setupWebhook(request, env, url) {
     { command: "topup", description: "Пополнить баланс через Telegram Stars" },
     { command: "orders", description: "Мои заказы" },
     { command: "help", description: "Помощь" },
-    { command: "support", description: "Поддержка" }, { command: "apply", description: "Заявка продавца" }, { command: "promo", description: "Активировать промокод" },\n    { command: "service_done", description: "Отправить результат услуги и скриншот" }
+    { command: "support", description: "Поддержка" }, { command: "apply", description: "Заявка продавца" }, { command: "promo", description: "Активировать промокод" },
+    { command: "service_done", description: "Отправить результат услуги и скриншот" }
   ] });
   return json({ ok: true, webhook: hookUrl });
 }
@@ -1694,7 +1696,8 @@ export default {
             { command: "orders", description: "Мои заказы" },
             { command: "help", description: "Помощь" },
             { command: "support", description: "Поддержка" },
-            { command: "apply", description: "Заявка продавца" }, { command: "promo", description: "Активировать промокод" },\n    { command: "service_done", description: "Отправить результат услуги и скриншот" }
+            { command: "apply", description: "Заявка продавца" }, { command: "promo", description: "Активировать промокод" },
+    { command: "service_done", description: "Отправить результат услуги и скриншот" }
           ] });
           webhookInfo = {
             url: current.url || "",
