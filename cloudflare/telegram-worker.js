@@ -147,6 +147,33 @@ async function createBotStarsTopup(env,chatId,userId,rawAmount){
   await send(env,chatId,"Не удалось создать счёт Telegram Stars. Деньги не списаны. Попробуйте ещё раз позже.");
  }
 }
+async function createCrystalPayInvoice(env,amount,paymentId){
+ if(!env.CRYSTALPAY_LOGIN||!env.CRYSTALPAY_SECRET||!env.CRYSTALPAY_SALT)throw new Error("crystalpay_credentials_not_configured");
+ const payload={auth_login:env.CRYSTALPAY_LOGIN,auth_secret:env.CRYSTALPAY_SECRET,amount:Number(amount),type:"topup",lifetime:60,currency:"RUB",description:"Пополнение WORLD TG SHOP #"+paymentId,extra:String(paymentId),callback_url:"https://world-tg-bot.worldtgshop.workers.dev/webhooks/crystalpay",redirect_url:APP_URL+"?tab=profile&payment=success"};
+ const response=await fetch("https://api.crystalpay.io/v3/invoice/create/",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok||data.error||!data.id||!/^https:\/\//i.test(String(data.url||"")))throw new Error("crystalpay_invoice_creation_failed");
+ return {id:String(data.id),url:String(data.url),data};
+}
+async function createBotCrystalPayTopup(env,chatId,userId,rawAmount){
+ if(!env.CRYSTALPAY_LOGIN||!env.CRYSTALPAY_SECRET||!env.CRYSTALPAY_SALT){await send(env,chatId,"Crystal Pay пока не подключён. Попробуйте другой способ оплаты.");return;}
+ const amount=Number(rawAmount);
+ if(!Number.isSafeInteger(amount)||amount<10||amount>100000){await send(env,chatId,"⚠️ Сумма должна быть целым числом от 10 до 100 000 ₽.");return;}
+ const idempotency="bot_crystalpay_"+crypto.randomUUID();
+ const created=await env.DB.prepare("INSERT INTO payments(provider,telegram_id,amount,currency,status,idempotency_key,expires_at) VALUES('crystalpay',?,?,'RUB','pending',?,datetime('now','+1 hour')) RETURNING id").bind(userId,amount,idempotency).first();
+ const paymentId=Number(created?.id||0);
+ if(!paymentId){await send(env,chatId,"Не удалось создать платёж. Баланс не изменён.");return;}
+ try{
+  const invoice=await createCrystalPayInvoice(env,amount,paymentId);
+  await env.DB.prepare("UPDATE payments SET provider_payment_id=?,provider_payload=? WHERE id=? AND status='pending'").bind(invoice.id,JSON.stringify(invoice.data).slice(0,12000),paymentId).run();
+  await send(env,chatId,"💳 СЧЁТ CRYSTAL PAY\n\nСумма: "+amount.toFixed(2)+" ₽\nПлатёж №"+paymentId+"\n\nБаланс пополнится автоматически только после подтверждения оплаты платёжной системой.",{inline_keyboard:[[{text:"💳 Оплатить "+amount+" ₽",url:invoice.url}],[{text:"💳 Проверить баланс",callback_data:"bot:balance"}]]});
+ }catch(error){
+  await env.DB.prepare("UPDATE payments SET status='failed',provider_payload=? WHERE id=? AND status='pending'").bind(JSON.stringify({error:"crystalpay_invoice_creation_failed"}),paymentId).run().catch(()=>{});
+  console.error("bot_crystalpay_invoice_failed",paymentId,String(error?.message||error));
+  await send(env,chatId,"Не удалось создать счёт Crystal Pay. Деньги не списаны. Проверьте настройки оплаты и попробуйте позже.");
+ }
+}
+
 async function screen(env, action, id) {
   if (action === "home") { const account = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first(); return { text: "✦ WORLD TG SHOP\nТВОЙ МАГАЗИН ПРЯМО В TELEGRAM\n\nЦифровые товары, безопасные покупки и поддержка в одном месте.\n\nВыбери нужный раздел ниже или открой Mini App для полного каталога.", markup: homeMarkup(["owner","admin"].includes(account?.role)) }; }
   if (action === "profile") return { text: await profileText(env, id), markup: { inline_keyboard: [
@@ -199,11 +226,18 @@ async function screen(env, action, id) {
     const lines = (q.results || []).map(t => "• " + (t.description || t.type) + ": " + (Number(t.amount) > 0 ? "+" : "") + Number(t.amount).toFixed(2) + " ₽");
     return { text: "📜 ИСТОРИЯ ОПЕРАЦИЙ\n\n" + (lines.join("\n") || "Операций пока нет."), markup: { inline_keyboard: [[{ text: "⬅️ К балансу", callback_data: "bot:balance" }]] } };
   }
-  if (action === "topup") return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВыберите сумму. Оплата проходит через официальный счёт Telegram Stars.\n\nКурс: 1 ⭐ = 1 ₽. Минимум 10 ₽. Для своей суммы отправьте /topup 250.", markup: { inline_keyboard: [
-    [{ text: "⭐ 100 ₽", callback_data: "bot:topup:100" }, { text: "⭐ 300 ₽", callback_data: "bot:topup:300" }],
-    [{ text: "⭐ 500 ₽", callback_data: "bot:topup:500" }, { text: "⭐ 1 000 ₽", callback_data: "bot:topup:1000" }],
-    [{ text: "⬅️ К балансу", callback_data: "bot:balance" }]
-  ] } };
+  if (action === "topup") {
+    const rows=[
+      [{ text: "⭐ Stars · 100 ₽", callback_data: "bot:topup:100" }, { text: "⭐ Stars · 300 ₽", callback_data: "bot:topup:300" }],
+      [{ text: "⭐ Stars · 500 ₽", callback_data: "bot:topup:500" }, { text: "⭐ Stars · 1 000 ₽", callback_data: "bot:topup:1000" }]
+    ];
+    if(env.CRYSTALPAY_LOGIN&&env.CRYSTALPAY_SECRET&&env.CRYSTALPAY_SALT){
+      rows.push([{ text: "💳 Crystal Pay · 100 ₽", callback_data: "bot:topup:crystalpay:100" }, { text: "💳 Crystal Pay · 300 ₽", callback_data: "bot:topup:crystalpay:300" }]);
+      rows.push([{ text: "💳 Crystal Pay · 500 ₽", callback_data: "bot:topup:crystalpay:500" }, { text: "💳 Crystal Pay · 1 000 ₽", callback_data: "bot:topup:crystalpay:1000" }]);
+    }
+    rows.push([{ text: "⬅️ К балансу", callback_data: "bot:balance" }]);
+    return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВыберите способ и сумму.\n\nTelegram Stars: 1 ⭐ = 1 ₽.", markup: { inline_keyboard: rows } };
+  }
   if (action === "promo") return { text: "🎟 АКТИВАЦИЯ ПРОМОКОДА\n\nОтправьте команду в таком формате:\n/promo ВАШ_КОД\n\nОдин Telegram-аккаунт может активировать только один промокод за 24 часа. Промокоды на скидку при покупке вводятся при оформлении заказа.", markup: { inline_keyboard: [
     [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
   ] } };
@@ -659,6 +693,7 @@ async function handleCallback(env, query) {
     return;
   }
   if(action==="apply"){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Готовим персональную ссылку…"});await createSellerApplicationLink(env,id,chatId);return;}
+  if(action.startsWith("topup:crystalpay:")){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Создаём счёт Crystal Pay…"});await createBotCrystalPayTopup(env,chatId,id,action.slice("topup:crystalpay:".length));return;}
   if(action.startsWith("topup:")){await tg(env,"answerCallbackQuery",{callback_query_id:query.id,text:"Создаём счёт Telegram Stars…"});await createBotStarsTopup(env,chatId,id,action.slice(6));return;}
   const allowed = ["home", "profile", "balance", "catalog", "topup", "promo", "history", "help", "support", "orders", "unavailable"];
   if (!allowed.includes(action) && !action.startsWith("product:")) {
@@ -970,8 +1005,8 @@ if(path==="/api/products/manage"&&request.method==="GET"){
  }
 
  if(path==="/health/payments"&&request.method==="GET"){
-  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN);
-  return reply({ready:rolly||cryptoPay||Boolean(env.BOT_TOKEN),providers:{cryptobot:cryptoPay,rollapay:rolly,sbp:rolly,crypto:rolly,xrocket:false,ton:false,telegram_stars:Boolean(env.BOT_TOKEN)},webhooks:{rollypay:"/webhooks/rollypay",cryptobot:"/webhooks/cryptobot",xrocket:"/webhooks/xrocket"},missing:{rollypay_api_key:!env.ROLLYPAY_API_KEY,rollypay_signing_secret:!env.ROLLYPAY_SIGNING_SECRET,cryptopay_api_token:!env.CRYPTOPAY_API_TOKEN,xrocket_invoice_creation:"not_implemented",xrocket_webhook_secret:!env.XROCKET_WEBHOOK_SECRET},message:"Crypto Pay и RollyPay доступны после настройки секретов. xRocket, TON и Telegram Stars остаются отключены."});
+  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN),crystalPay=Boolean(env.CRYSTALPAY_LOGIN&&env.CRYSTALPAY_SECRET&&env.CRYSTALPAY_SALT),stars=Boolean(env.BOT_TOKEN);
+  return reply({ready:rolly||cryptoPay||crystalPay||stars,providers:{cryptobot:cryptoPay,rollapay:rolly,sbp:rolly,crypto:rolly,crystalpay:crystalPay,xrocket:false,ton:false,telegram_stars:stars},webhooks:{rollypay:"/webhooks/rollypay",cryptobot:"/webhooks/cryptobot",crystalpay:"/webhooks/crystalpay",xrocket:"/webhooks/xrocket"},missing:{rollypay_api_key:!env.ROLLYPAY_API_KEY,rollypay_signing_secret:!env.ROLLYPAY_SIGNING_SECRET,cryptopay_api_token:!env.CRYPTOPAY_API_TOKEN,crystalpay_login:!env.CRYSTALPAY_LOGIN,crystalpay_secret:!env.CRYSTALPAY_SECRET,crystalpay_salt:!env.CRYSTALPAY_SALT,xrocket_invoice_creation:"not_implemented",xrocket_webhook_secret:!env.XROCKET_WEBHOOK_SECRET},message:"Доступность каждого способа определяется наличием его секретов. Crystal Pay требует CRYSTALPAY_LOGIN, CRYSTALPAY_SECRET и CRYSTALPAY_SALT. xRocket и прямой TON пока не настроены."});
  }
  if(path==="/api/promos"&&request.method==="GET"){
   if(!user||!["owner","admin","support"].includes(user.role))return reply({error:"Недостаточно прав."},403);
@@ -1266,8 +1301,9 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
   const d=await body(),method=String(d.method||"").toLowerCase(),amount=Math.round(Number(d.amount)*100)/100;
   if(!Number.isFinite(amount)||amount<10||amount>100000)return reply({error:"Сумма должна быть от 10 до 100 000 ₽."},400);
   if(method==="telegram_stars"&&!Number.isInteger(amount))return reply({error:"Для оплаты Stars укажите целое количество рублей. 1 ⭐ = 1 ₽."},400);
-  if(!["cryptobot","sbp","crypto","telegram_stars"].includes(method))return reply({error:"Этот способ оплаты пока недоступен."},400);
+  if(!["cryptobot","sbp","crypto","telegram_stars","crystalpay"].includes(method))return reply({error:"Этот способ оплаты пока недоступен."},400);
   if(method==="cryptobot"&&!env.CRYPTOPAY_API_TOKEN)return reply({error:"Crypto Pay ещё не настроен в Cloudflare Secrets. Платёж не создан."},503);
+  if(method==="crystalpay"&&(!env.CRYSTALPAY_LOGIN||!env.CRYSTALPAY_SECRET||!env.CRYSTALPAY_SALT))return reply({error:"Crystal Pay ещё не настроен в Cloudflare Secrets. Платёж не создан."},503);
   if((method==="sbp"||method==="crypto")&&(!env.ROLLYPAY_API_KEY||!env.ROLLYPAY_SIGNING_SECRET))return reply({error:"RollyPay ещё не настроен в Cloudflare Secrets. Платёж не создан."},503);
   const provider=method,currency=method==="telegram_stars"?"XTR":"RUB",idem="wts_"+siteHex(crypto.getRandomValues(new Uint8Array(16)));
   const created=await env.DB.prepare("INSERT INTO payments(provider,telegram_id,amount,currency,status,idempotency_key,expires_at) VALUES(?,?,?,?,'pending',?,datetime('now','+1 hour')) RETURNING id").bind(provider,user.telegram_id,amount,currency,idem).first();
@@ -1287,7 +1323,10 @@ if(path==="/api/support/tickets"&&request.method==="GET"){
     await env.DB.prepare("UPDATE payments SET provider_payload=? WHERE id=?").bind(JSON.stringify({invoiceLink,currency:"XTR",stars:Math.trunc(amount)}),paymentId).run();
     return reply({success:true,paymentId,invoiceLink,paymentUrl:invoiceLink});
    }
-   if(method==="cryptobot"){
+   if(method==="crystalpay"){
+    const invoice=await createCrystalPayInvoice(env,amount,paymentId);
+    externalId=invoice.id;paymentUrl=invoice.url;providerResult=invoice.data;
+   }else if(method==="cryptobot"){
     const payload={currency_type:"fiat",fiat:"RUB",amount:amount.toFixed(2),accepted_assets:"USDT,TON,BTC,ETH,LTC,BNB,TRX,USDC",description:"Пополнение WORLD TG SHOP #"+paymentId,payload:String(paymentId),expires_in:3600,allow_comments:false,allow_anonymous:false};
     const response=await fetch("https://pay.crypt.bot/api/createInvoice",{method:"POST",headers:{"content-type":"application/json","Crypto-Pay-API-Token":env.CRYPTOPAY_API_TOKEN},body:JSON.stringify(payload)});
     providerResult=await response.json().catch(()=>({}));
@@ -1426,8 +1465,8 @@ if(path.startsWith("/api/orders/")&&path.endsWith("/delivery")&&request.method==
   return reply({success:true,delivery:null,message:"Заказ принят продавцом. Автоматическая выдача для этого товара не настроена."});
 }
 if(path==="/api/payment/methods"&&request.method==="GET"){
-  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN);
-  return reply({cryptobot:cryptoPay,sbp:rolly,crypto:rolly,direct_transfer:false,owner_transfer:false,telegram_stars:Boolean(env.BOT_TOKEN)});
+  const rolly=Boolean(env.ROLLYPAY_API_KEY&&env.ROLLYPAY_SIGNING_SECRET),cryptoPay=Boolean(env.CRYPTOPAY_API_TOKEN),crystalPay=Boolean(env.CRYSTALPAY_LOGIN&&env.CRYSTALPAY_SECRET&&env.CRYSTALPAY_SALT);
+  return reply({cryptobot:cryptoPay,sbp:rolly,crypto:rolly,crystalpay:crystalPay,direct_transfer:false,owner_transfer:false,telegram_stars:Boolean(env.BOT_TOKEN)});
  }
  return reply({error:"Раздел ещё переносится на Cloudflare."},503);
 }
@@ -1435,6 +1474,7 @@ if(path==="/api/payment/methods"&&request.method==="GET"){
 // Verify payment-provider signatures over the original request body.
 const paymentEncoder=new TextEncoder();
 const paymentHex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
+async function paymentSha1(value){return paymentHex(await crypto.subtle.digest("SHA-1",paymentEncoder.encode(String(value))));}
 function paymentHexEqual(a,b){a=String(a||"").toLowerCase();b=String(b||"").toLowerCase();if(!/^[a-f0-9]+$/.test(a)||a.length!==b.length)return false;let d=0;for(let i=0;i<a.length;i++)d|=a.charCodeAt(i)^b.charCodeAt(i);return d===0;}
 async function paymentHmac(secret,message,keyIsDigest=false){
  const keyBytes=keyIsDigest?secret:paymentEncoder.encode(String(secret));
@@ -1494,6 +1534,11 @@ async function paymentProviderWebhook(request,env,provider){
    signature=String(request.headers.get("crypto-pay-api-signature")||"");
    const tokenDigest=await crypto.subtle.digest("SHA-256",paymentEncoder.encode(env.CRYPTOPAY_API_TOKEN));
    expected=await paymentHmac(tokenDigest,raw,true);
+  }else if(provider==="crystalpay"){
+   if(!env.CRYSTALPAY_SALT)return json({ok:false,error:"crystalpay_salt_not_configured"},503);
+   event=JSON.parse(raw);
+   signature=String(event.signature||"");
+   expected=await paymentSha1(String(event.id||"")+":"+env.CRYSTALPAY_SALT);
   }else if(provider==="xrocket"){
    if(!env.XROCKET_WEBHOOK_SECRET)return json({ok:false,error:"xrocket_webhook_secret_not_configured"},503);
    const timestamp=String(request.headers.get("signature-timestamp")||"");
@@ -1522,6 +1567,19 @@ async function paymentProviderWebhook(request,env,provider){
    const currency=invoice.fiat||invoice.asset||"";
    const amount=invoice.amount||invoice.paid_amount;
    const result=await applyProviderPayment(env,"cryptobot",String(invoice.invoice_id||""),amount,currency,"paid",event,internalId);
+   if(!result.found)return json({ok:false,error:"payment_not_found"},404);
+   if(result.mismatch)return json({ok:false,error:"amount_or_currency_mismatch"},409);
+   return json({ok:true,credited:Boolean(result.credited),duplicate:Boolean(result.duplicate)});
+  }
+  if(provider==="crystalpay"){
+   const state=String(event.state||"").toLowerCase();
+   const mapped=state==="payed"?"paid":state==="expired"?"expired":state==="canceled"||state==="cancelled"?"cancelled":state==="failed"?"failed":"";
+   if(!mapped)return json({ok:true,ignored:true});
+   const internalId=String(event.extra||"").replace(/^wts_/,"");
+   const amount=Number(event.initial_amount??event.amount);
+   const currency=String(event.amount_currency||event.currency||"RUB").toUpperCase();
+   const safeEvent={...event};delete safeEvent.signature;
+   const result=await applyProviderPayment(env,"crystalpay",String(event.id||""),amount,currency,mapped,safeEvent,internalId);
    if(!result.found)return json({ok:false,error:"payment_not_found"},404);
    if(result.mismatch)return json({ok:false,error:"amount_or_currency_mismatch"},409);
    return json({ok:true,credited:Boolean(result.credited),duplicate:Boolean(result.duplicate)});
@@ -1768,7 +1826,7 @@ export default {
         "referrer-policy":"no-referrer"
       }});
     }
-    const webhookPaths = ["/webhooks/telegram","/webhooks/rollypay","/webhooks/cryptobot","/webhooks/xrocket","/webhooks/duckgo"];
+    const webhookPaths = ["/webhooks/telegram","/webhooks/rollypay","/webhooks/cryptobot","/webhooks/crystalpay","/webhooks/xrocket","/webhooks/duckgo"];
     if (path === "/webhooks/duckgo" && (request.method === "GET" || request.method === "HEAD")) {
       const out = json({ ok:true, provider:"duckgo", endpoint:path, method:"GET", status:"reachable", payment_notifications:"not_configured" });
       return request.method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;
@@ -1782,6 +1840,7 @@ export default {
     }
     if (request.method === "POST" && path === "/webhooks/rollypay") return paymentProviderWebhook(request,env,"rollypay");
     if (request.method === "POST" && path === "/webhooks/cryptobot") return paymentProviderWebhook(request,env,"cryptobot");
+    if (request.method === "POST" && path === "/webhooks/crystalpay") return paymentProviderWebhook(request,env,"crystalpay");
     if (request.method === "POST" && path === "/webhooks/xrocket") return paymentProviderWebhook(request,env,"xrocket");
     if (webhookPaths.includes(path) && !["GET","HEAD","POST"].includes(request.method)) {
       return json({ ok:false, error:"method_not_allowed", allowed:["GET","HEAD","POST"] },405);

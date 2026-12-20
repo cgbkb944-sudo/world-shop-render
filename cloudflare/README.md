@@ -52,6 +52,8 @@ Notification reliability: seller applications and support tickets use additive `
 
 Telegram Stars top-ups are enabled in the bot Worker using Telegram invoice links (`XTR`). The bot validates pre-checkout requests and credits the balance only after Telegram's successful-payment update. The conversion is `1 XTR = 1 RUB`.
 
+Crystal Pay RUB top-ups use the v3 invoice API and the signed invoice callback at `/webhooks/crystalpay`. Configure `CRYSTALPAY_LOGIN`, `CRYSTALPAY_SECRET`, and `CRYSTALPAY_SALT` as Cloudflare Worker secrets on `world-tg-bot`. Callback signatures are checked as SHA-1 of `invoice_id:salt`; the balance is credited only for the final `payed` state after matching the stored payment amount and currency. Rotate any credentials that have appeared in chat or source control before enabling production payments.
+
 Crypto Pay and RollyPay code paths remain conditional on their configured credentials and signed provider callbacks. Direct TON/USDT wallet monitoring is still disabled until the owner provides the receiving wallet address and chain-verification credentials. Do not present direct wallet payments as active before a real end-to-end test.
 
 ## Legacy sources
