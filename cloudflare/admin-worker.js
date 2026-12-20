@@ -76,6 +76,7 @@ function pageHtml() {
 export default {
  async fetch(request,env) {
   const url=new URL(request.url);
+  try {
   if(!env.DB)return reply({error:"D1 binding DB is not configured"},503);
   if(url.pathname==="/health")return reply({ok:true,service:"world-tg-admin"});
   if(url.pathname==="/register"&&request.method==="GET")return new Response(registrationHtml(),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","content-security-policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}});
@@ -207,5 +208,10 @@ export default {
    return reply(rows);
   }
   return reply({error:"Раздел не найден."},404);
+  } catch (error) {
+   const requestId=crypto.randomUUID();
+   console.error("world-tg-admin request failed", {requestId,path:url.pathname,message:String(error?.message||error).slice(0,500)});
+   return reply({error:"Внутренняя ошибка сервера. Код обращения: "+requestId},500);
+  }
  }
 };
