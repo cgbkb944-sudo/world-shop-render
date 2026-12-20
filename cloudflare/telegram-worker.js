@@ -1522,6 +1522,39 @@ export default {
       "/telegram/webhook": "/webhooks/telegram"
     };
     const path = webhookAliases[normalizedPath] || normalizedPath;
+    if ((request.method === "GET" || request.method === "HEAD") && path === "/health.json") {
+      let db = false, counts = {};
+      try {
+        counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) AS users,(SELECT COUNT(*) FROM products) AS products,(SELECT COUNT(*) FROM orders) AS orders").first() || {};
+        db = true;
+      } catch (error) {
+        console.error("health_database_check_failed", String(error?.message || error));
+      }
+      let telegramApi = false, webhookConfigured = false, telegramError = null;
+      if (env.BOT_TOKEN) {
+        try {
+          const me = await tg(env, "getMe");
+          telegramApi = Boolean(me?.id);
+          const info = await tg(env, "getWebhookInfo");
+          webhookConfigured = info.url === "https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
+        } catch (error) {
+          telegramError = "Telegram API check failed";
+          console.error("health_telegram_check_failed", String(error?.message || error));
+        }
+      }
+      const out = json({
+        ok: Boolean(db && telegramApi && webhookConfigured && env.TELEGRAM_WEBHOOK_SECRET),
+        service: "world-tg-bot",
+        database: db,
+        telegram_api: telegramApi,
+        webhook_configured: webhookConfigured,
+        bot_token_configured: Boolean(env.BOT_TOKEN),
+        webhook_secret_configured: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
+        counts,
+        ...(telegramError ? { telegram_error: telegramError } : {})
+      });
+      return request.method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;
+    }
     if (path === "/internal/staff-registration-notification" && request.method === "POST") {
       if (url.hostname !== "world-tg-bot.internal") return json({error:"Not found"},404);
       let body={};try{body=await request.json()}catch{return json({error:"Invalid request"},400);}
