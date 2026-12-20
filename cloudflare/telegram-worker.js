@@ -1030,6 +1030,32 @@ if(path==="/api/owner/withdrawals"&&request.method==="GET"){
   const q=await env.DB.prepare("SELECT w.id,w.seller_id,w.amount,w.method,w.payout_details,w.status,w.created_at,w.decided_at,w.decision_note,u.username FROM withdrawal_requests w JOIN users u ON u.telegram_id=w.seller_id ORDER BY w.created_at DESC LIMIT 200").all();
   return reply((q.results||[]).map(x=>({...x,payout_details:(()=>{try{return JSON.parse(x.payout_details||"{}")}catch{return {}}})()})));
  }
+ const withdrawalDecision=path.match(/^\\/api\\/owner\\/withdrawals\\/(\\d+)\\/decision$/);
+ if(withdrawalDecision&&request.method==="POST"){
+  if(!user||user.role!=="owner")return reply({error:"Недостаточно прав."},403);
+  const requestId=Number(withdrawalDecision[1]),d=await body(),decision=String(d.decision||"").toLowerCase(),note=String(d.note||"").trim().slice(0,500);
+  if(!Number.isSafeInteger(requestId)||requestId<1||!["paid","rejected"].includes(decision))return reply({error:"Некорректное решение по заявке."},400);
+  const w=await env.DB.prepare("SELECT id,seller_id,amount,status FROM withdrawal_requests WHERE id=?").bind(requestId).first();
+  if(!w)return reply({error:"Заявка на вывод не найдена."},404);
+  if(w.status!=="pending")return reply({error:"Эта заявка уже обработана."},409);
+  if(decision==="paid"){
+   const updated=await env.DB.prepare("UPDATE withdrawal_requests SET status='paid',decided_at=CURRENT_TIMESTAMP,decided_by=?,decision_note=? WHERE id=? AND status='pending' RETURNING id").bind(user.telegram_id,note||"Выплата подтверждена владельцем",requestId).first();
+   if(!updated)return reply({error:"Заявка уже была обработана."},409);
+   return reply({success:true,status:"paid",message:"Заявка отмечена как выплаченная."});
+  }
+  const refund=Number(w.amount),sellerId=Number(w.seller_id);
+  const result=await env.DB.batch([
+   env.DB.prepare("UPDATE withdrawal_requests SET status='rejected',decided_at=CURRENT_TIMESTAMP,decided_by=?,decision_note=? WHERE id=? AND status='pending' AND EXISTS(SELECT 1 FROM users WHERE telegram_id=?)").bind(user.telegram_id,note||"Заявка отклонена владельцем",requestId,sellerId),
+   env.DB.prepare("UPDATE users SET seller_balance=seller_balance+?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND changes()=1").bind(refund,sellerId),
+   env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,?,'withdrawal_refund',?,'Возврат средств по отклонённой заявке на вывод #'||? WHERE changes()=1").bind(sellerId,refund,"withdrawal_refund_"+requestId,requestId)
+  ]);
+  if(!Number(result?.[0]?.meta?.changes||0))return reply({error:"Заявка уже обработана или профиль продавца не найден."},409);
+  if(!Number(result?.[1]?.meta?.changes||0)){
+   console.error("withdrawal_refund_balance_update_failed",requestId,sellerId);
+   return reply({error:"Не удалось вернуть средства. Обратитесь к владельцу; заявка отмечена для ручной проверки."},500);
+  }
+  return reply({success:true,status:"rejected",refunded:refund,message:"Заявка отклонена, средства возвращены продавцу."});
+ }
  if(path==="/api/seller/wallet"&&request.method==="GET"){
   if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Недостаточно прав."},403);
   const [u,w]=await Promise.all([
