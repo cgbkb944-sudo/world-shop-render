@@ -1030,7 +1030,7 @@ if(path==="/api/owner/withdrawals"&&request.method==="GET"){
   const q=await env.DB.prepare("SELECT w.id,w.seller_id,w.amount,w.method,w.payout_details,w.status,w.created_at,w.decided_at,w.decision_note,u.username FROM withdrawal_requests w JOIN users u ON u.telegram_id=w.seller_id ORDER BY w.created_at DESC LIMIT 200").all();
   return reply((q.results||[]).map(x=>({...x,payout_details:(()=>{try{return JSON.parse(x.payout_details||"{}")}catch{return {}}})()})));
  }
- const withdrawalDecision=path.match(/^\\/api\\/owner\\/withdrawals\\/(\\d+)\\/decision$/);
+ const withdrawalDecision=path.match(/^\/api\/owner\/withdrawals\/(\d+)\/decision$/);
  if(withdrawalDecision&&request.method==="POST"){
   if(!user||user.role!=="owner")return reply({error:"Недостаточно прав."},403);
   const requestId=Number(withdrawalDecision[1]),d=await body(),decision=String(d.decision||"").toLowerCase(),note=String(d.note||"").trim().slice(0,500);
