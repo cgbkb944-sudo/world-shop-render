@@ -26,6 +26,28 @@ FILES["/index.html"]=FILES["/index.html"].replace("</head>","\n<style id=\"wts-c
 export default {
  async fetch(request, env) {
   const url = new URL(request.url);
+  if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/health.json") {
+   let database = false, counts = {};
+   try {
+    counts = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM users) AS users,(SELECT COUNT(*) FROM products) AS products,(SELECT COUNT(*) FROM orders) AS orders").first() || {};
+    database = true;
+   } catch (error) {
+    console.error("miniapp_health_database_failed", String(error?.message || error));
+   }
+   let backend = false;
+   try {
+    if (env.BACKEND?.fetch) {
+     const response = await env.BACKEND.fetch(new Request("https://world-tg-bot.internal/health.json"));
+     const result = await response.json().catch(() => ({}));
+     backend = Boolean(response.ok && result.ok);
+    }
+   } catch (error) {
+    console.error("miniapp_health_backend_failed", String(error?.message || error));
+   }
+   const out = new Response(JSON.stringify({ok:Boolean(database && backend),service:"world-tg-miniapp",database,backend,counts}), {headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
+   const secured = secure(out);
+   return request.method === "HEAD" ? new Response(null,{status:secured.status,headers:secured.headers}) : secured;
+  }
   // Public product catalogue is read directly from the shared D1 database.
   if (url.pathname === "/api/products" && request.method === "GET" && env.DB) {
    try {
