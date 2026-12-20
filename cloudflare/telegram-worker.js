@@ -156,6 +156,7 @@ async function createCrystalPayInvoice(env,amount,paymentId){
  return {id:String(data.id),url:String(data.url),data};
 }
 async function createBotCrystalPayTopup(env,chatId,userId,rawAmount){
+ if(!env.CRYSTALPAY_LOGIN||!env.CRYSTALPAY_SECRET||!env.CRYSTALPAY_SALT){await send(env,chatId,"Crystal Pay пока не подключён. Попробуйте другой способ оплаты.");return;}
  const amount=Number(rawAmount);
  if(!Number.isSafeInteger(amount)||amount<10||amount>100000){await send(env,chatId,"⚠️ Сумма должна быть целым числом от 10 до 100 000 ₽.");return;}
  const idempotency="bot_crystalpay_"+crypto.randomUUID();
@@ -225,13 +226,18 @@ async function screen(env, action, id) {
     const lines = (q.results || []).map(t => "• " + (t.description || t.type) + ": " + (Number(t.amount) > 0 ? "+" : "") + Number(t.amount).toFixed(2) + " ₽");
     return { text: "📜 ИСТОРИЯ ОПЕРАЦИЙ\n\n" + (lines.join("\n") || "Операций пока нет."), markup: { inline_keyboard: [[{ text: "⬅️ К балансу", callback_data: "bot:balance" }]] } };
   }
-  if (action === "topup") return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВыберите способ и сумму. Доступность Crystal Pay зависит от настройки секретов Cloudflare.\n\nTelegram Stars: 1 ⭐ = 1 ₽.", markup: { inline_keyboard: [
-    [{ text: "⭐ Stars · 100 ₽", callback_data: "bot:topup:100" }, { text: "⭐ Stars · 300 ₽", callback_data: "bot:topup:300" }],
-    [{ text: "⭐ Stars · 500 ₽", callback_data: "bot:topup:500" }, { text: "⭐ Stars · 1 000 ₽", callback_data: "bot:topup:1000" }],
-    [{ text: "💳 Crystal Pay · 100 ₽", callback_data: "bot:topup:crystalpay:100" }, { text: "💳 Crystal Pay · 300 ₽", callback_data: "bot:topup:crystalpay:300" }],
-    [{ text: "💳 Crystal Pay · 500 ₽", callback_data: "bot:topup:crystalpay:500" }, { text: "💳 Crystal Pay · 1 000 ₽", callback_data: "bot:topup:crystalpay:1000" }],
-    [{ text: "⬅️ К балансу", callback_data: "bot:balance" }]
-  ] } };
+  if (action === "topup") {
+    const rows=[
+      [{ text: "⭐ Stars · 100 ₽", callback_data: "bot:topup:100" }, { text: "⭐ Stars · 300 ₽", callback_data: "bot:topup:300" }],
+      [{ text: "⭐ Stars · 500 ₽", callback_data: "bot:topup:500" }, { text: "⭐ Stars · 1 000 ₽", callback_data: "bot:topup:1000" }]
+    ];
+    if(env.CRYSTALPAY_LOGIN&&env.CRYSTALPAY_SECRET&&env.CRYSTALPAY_SALT){
+      rows.push([{ text: "💳 Crystal Pay · 100 ₽", callback_data: "bot:topup:crystalpay:100" }, { text: "💳 Crystal Pay · 300 ₽", callback_data: "bot:topup:crystalpay:300" }]);
+      rows.push([{ text: "💳 Crystal Pay · 500 ₽", callback_data: "bot:topup:crystalpay:500" }, { text: "💳 Crystal Pay · 1 000 ₽", callback_data: "bot:topup:crystalpay:1000" }]);
+    }
+    rows.push([{ text: "⬅️ К балансу", callback_data: "bot:balance" }]);
+    return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВыберите способ и сумму.\n\nTelegram Stars: 1 ⭐ = 1 ₽.", markup: { inline_keyboard: rows } };
+  }
   if (action === "promo") return { text: "🎟 АКТИВАЦИЯ ПРОМОКОДА\n\nОтправьте команду в таком формате:\n/promo ВАШ_КОД\n\nОдин Telegram-аккаунт может активировать только один промокод за 24 часа. Промокоды на скидку при покупке вводятся при оформлении заказа.", markup: { inline_keyboard: [
     [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
   ] } };
