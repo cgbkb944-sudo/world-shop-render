@@ -76,6 +76,16 @@ FILES["/index.html"] = FILES["/index.html"].replace("</head>", \`
 @media(prefers-reduced-motion:reduce){.wts-quick-grid button,.wts-category-strip .catalog-category{transition:none!important}}
 </style></head>\`);
 
+
+/* Normalize the single search/category controls and add the quick links once. */
+FILES["/index.html"] = FILES["/index.html"]
+ .replace(/<div class="wts-quick-access">[\s\S]*?<\/div>\s*<\/div>/g, "")
+ .replace(/<div class="catalog-tools">[\s\S]*?<\/div>\s*<div id="catalog-menu" class="catalog-menu hidden"[^>]*><\/div>/, "")
+ .replace(
+  '<div class="card catalog-card">',
+  '<div class="wts-quick-access"><div class="wts-quick-heading"><span>БЫСТРЫЙ ДОСТУП</span><small>Выбери раздел</small></div><div class="wts-quick-grid"><button onclick="selectCatalogCategory(\'Telegram\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">✈</span><b>Telegram</b><small>Сервисы и услуги</small></button><button onclick="selectCatalogCategory(\'Instagram\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">◎</span><b>Instagram</b><small>Продвижение</small></button><button onclick="selectCatalogCategory(\'Roblox\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">◇</span><b>Игры</b><small>Игровые товары</small></button><button onclick="selectCatalogCategory(\'eSIM\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">▣</span><b>eSIM</b><small>Связь и интернет</small></button></div></div><div class="card catalog-card">'
+ );
+
 export default {
  async fetch(request, env) {
   const url = new URL(request.url);
