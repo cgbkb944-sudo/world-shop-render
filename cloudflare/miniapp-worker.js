@@ -23,6 +23,59 @@ function secure(response) {
 
 FILES["/index.html"]=FILES["/index.html"].replace("</head>","\n<style id=\"wts-cyber-refresh\">\n:root{--bg:#06111f;--panel:#0d2033;--panel2:#102940;--line:rgba(116,204,218,.18);--cyan:#67e8df;--blue:#5ca9ef;--muted:#91a9bc;--ink:#f2fbff;--good:#57d6a2;--warn:#f4c46c;--shadow:0 18px 48px rgba(0,0,0,.28)}\nhtml{background:var(--bg);color-scheme:dark;scroll-behavior:smooth}\nbody{background:radial-gradient(ellipse at 12% -8%,rgba(38,125,180,.28),transparent 38%),radial-gradient(ellipse at 94% 18%,rgba(35,173,164,.16),transparent 34%),linear-gradient(160deg,#06111f 0%,#091a2b 55%,#071321 100%);color:var(--ink);font-family:Manrope,Inter,system-ui,sans-serif}\n.container{max-width:560px;padding:18px 15px 104px}\n.card{background:linear-gradient(145deg,rgba(17,43,66,.94),rgba(9,27,45,.96));border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}\n.card:focus-within{border-color:rgba(103,232,223,.46)}\n.profile-card{background:linear-gradient(130deg,rgba(43,126,171,.28),rgba(29,154,145,.16)),linear-gradient(145deg,#102b43,#0a1d30);border-color:rgba(103,232,223,.28)}\n.balance-amount{font-family:Outfit,Manrope,sans-serif;font-size:clamp(34px,9vw,42px);letter-spacing:-.045em;background:linear-gradient(100deg,#e9fcff,#72e6dd 58%,#7dbbff);-webkit-background-clip:text;background-clip:text}\nh1,h2,h3,h4{font-family:Outfit,Manrope,sans-serif;letter-spacing:-.025em}\np,.muted,small{color:var(--muted)}\nbutton,.button,.tab-button{border-radius:14px;transition:transform .18s ease,filter .18s ease,box-shadow .18s ease}\nbutton:active,.button:active,.tab-button:active{transform:scale(.985)}\nbutton:not(:disabled){cursor:pointer}\nbutton.primary,.btn-primary,.active-tab{background:linear-gradient(115deg,#167fba,#168f91)!important;color:#f4ffff!important;border:1px solid rgba(126,232,231,.28)!important;box-shadow:0 9px 24px rgba(20,130,165,.2)}\ninput,select,textarea{background:rgba(3,14,26,.76)!important;border:1px solid rgba(126,185,211,.25)!important;border-radius:13px!important;color:var(--ink)!important;min-height:44px}\ninput:focus,select:focus,textarea:focus{outline:none;border-color:var(--cyan)!important;box-shadow:0 0 0 3px rgba(103,232,223,.12)}\na{color:#7fe6e0}\nhr,.divider{border-color:var(--line)}\n.product-card,.product-item{border:1px solid var(--line);border-radius:18px;background:linear-gradient(145deg,rgba(17,43,66,.9),rgba(8,24,40,.96))}\n.status,.badge{border-radius:999px}\nnav,.bottom-nav,.tab-bar{background:rgba(5,17,30,.88);border-top:1px solid var(--line);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}\n.toast,.notification,.modal-content{background:linear-gradient(145deg,#12324b,#0a1d30);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}\nimg{max-width:100%}\n@media(min-width:520px){.container{padding-top:24px}.card{border-radius:24px}}\n@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}\n</style>"+"</head>");
 
+
+/* Ombre-inspired Mini App layout; preserve the existing blue/cyan brand and business logic. */
+FILES["/index.html"] = FILES["/index.html"]
+ .replace(
+  '        <section class="welcome-block">',
+  '        <div class="wts-top-search"><div class="wts-search-icon">⌕</div><input type="text" id="searchInput" class="search-box" placeholder="Найти товар или услугу" oninput="filterProducts()" aria-label="Поиск товаров"><button type="button" class="wts-filter-btn" onclick="toggleCatalogMenu()" aria-label="Открыть категории">☷</button></div>\n        <div id="catalog-menu" class="catalog-menu wts-category-strip" aria-label="Категории товаров"></div>\n        <section class="welcome-block">'
+ )
+ .replace(
+  '        <div class="card catalog-card">\n            <div class="catalog-tools">\n                <input type="text" id="searchInput" class="search-box" placeholder="🔍 Найти товар..." oninput="filterProducts()">\n                <button type="button" id="catalog-toggle" class="catalog-toggle" onclick="toggleCatalogMenu()" aria-expanded="false">☷ Каталог</button>\n            </div>\n            <div id="catalog-menu" class="catalog-menu hidden" aria-label="Категории товаров"></div>',
+  '        <div class="wts-quick-access"><div class="wts-quick-heading"><span>БЫСТРЫЙ ДОСТУП</span><small>Выбери раздел</small></div><div class="wts-quick-grid"><button onclick="selectCatalogCategory(\'Telegram\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">✈</span><b>Telegram</b><small>Сервисы и услуги</small></button><button onclick="selectCatalogCategory(\'Instagram\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">◎</span><b>Instagram</b><small>Продвижение</small></button><button onclick="selectCatalogCategory(\'Roblox\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">◇</span><b>Игры</b><small>Игровые товары</small></button><button onclick="selectCatalogCategory(\'eSIM\');document.getElementById(\'catalog-heading\')?.scrollIntoView({behavior:\'smooth\'})"><span class="wts-quick-symbol">▣</span><b>eSIM</b><small>Связь и интернет</small></button></div></div>\n        <div class="card catalog-card">'
+ )
+ .replace(
+  '<div class="catalog-heading"><div><span class="eyebrow">ВИТРИНА</span><h2>Каталог товаров</h2></div>',
+  '<div class="catalog-heading" id="catalog-heading"><div><span class="eyebrow">ВИТРИНА</span><h2>Каталог товаров</h2></div>'
+ );
+FILES["/index.html"] = FILES["/index.html"].replace("</head>", \`
+<style id="wts-ombre-layout">
+.wts-top-search{display:flex;align-items:center;gap:8px;margin:2px 0 12px;padding:5px 6px 5px 13px;border:1px solid rgba(103,185,225,.22);border-radius:15px;background:rgba(5,17,31,.88);box-shadow:0 10px 28px rgba(0,0,0,.18)}
+.wts-top-search .search-box{flex:1;min-width:0;margin:0;padding:11px 5px;background:transparent!important;border:0!important;box-shadow:none!important;font-size:13px}
+.wts-search-icon{font-size:23px;color:#75d8e6;line-height:1}
+.wts-filter-btn{width:39px;height:39px;flex:0 0 39px;margin:0;padding:0;border:1px solid rgba(103,185,225,.2);border-radius:11px;background:linear-gradient(145deg,#173b5a,#102a42);box-shadow:none;font-size:20px}
+.wts-category-strip{display:flex!important;gap:8px;overflow-x:auto;overflow-y:hidden;white-space:nowrap;margin:0 -1px 17px;padding:3px 1px 8px;border:0;background:transparent;scrollbar-width:none}
+.wts-category-strip::-webkit-scrollbar{display:none}
+.wts-category-strip .catalog-category-grid{display:flex;gap:8px;width:max-content}
+.wts-category-strip .catalog-category{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;flex:0 0 78px;min-height:65px;padding:9px 7px;border-radius:15px;background:linear-gradient(145deg,#112c47,#0b1d32);border:1px solid rgba(105,187,226,.18);text-align:center;font-size:10px}
+.wts-category-strip .catalog-category:before{content:"✦";display:grid;place-items:center;width:25px;height:25px;border-radius:9px;background:rgba(75,177,220,.12);color:#72e3e1;font-size:15px}
+.wts-category-strip .catalog-category small{display:none}
+.wts-category-strip .catalog-category.active{border-color:#5bd8dd;background:linear-gradient(145deg,#164866,#10364b);box-shadow:0 6px 18px rgba(39,169,193,.16)}
+.wts-category-strip .catalog-subheading,.wts-category-strip .catalog-subcategories{display:none}
+.wts-category-strip .catalog-category-grid{grid-template-columns:none}
+.wts-category-strip .catalog-category:first-child:before{content:"⌂"}
+.welcome-block{margin-bottom:20px!important;min-height:174px;display:flex;flex-direction:column;justify-content:center}
+.welcome-block h1{max-width:245px;font-size:clamp(27px,7vw,34px)!important}
+.welcome-block p{max-width:235px;font-size:12px}
+.welcome-block .volt-mini{right:10px;top:24px;width:86px;height:108px}
+.wts-quick-access{margin:0 0 23px}
+.wts-quick-heading{display:flex;justify-content:space-between;align-items:center;margin:0 3px 10px}
+.wts-quick-heading span{font-size:11px;font-weight:900;letter-spacing:1.35px;color:#d9f7ff}
+.wts-quick-heading small{font-size:10px;color:#91a9bc}
+.wts-quick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.wts-quick-grid button{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;min-height:105px;margin:0;padding:13px;border:1px solid rgba(111,194,228,.22);border-radius:17px;background:radial-gradient(circle at 100% 0,rgba(56,180,210,.18),transparent 48%),linear-gradient(145deg,#164061,#0d263e 78%);box-shadow:0 10px 24px rgba(0,0,0,.18);text-align:left;overflow:hidden}
+.wts-quick-grid button:after{content:"";position:absolute;right:-16px;top:-20px;width:78px;height:78px;border:1px solid rgba(116,222,230,.12);border-radius:50%;box-shadow:0 0 0 10px rgba(116,222,230,.025),0 0 0 20px rgba(116,222,230,.02)}
+.wts-quick-symbol{display:grid;place-items:center;width:31px;height:31px;margin-bottom:8px;border-radius:10px;background:rgba(95,222,225,.13);color:#8df2ee;font-size:19px}
+.wts-quick-grid b{font-size:13px;color:#f1fbff}
+.wts-quick-grid small{margin-top:3px;font-size:10px;color:#a6bfd0}
+.catalog-heading{margin-bottom:10px}
+.catalog-card{padding:10px!important}
+.catalog-card #products-list{display:grid;gap:9px}
+.nav{padding-bottom:calc(10px + env(safe-area-inset-bottom))!important}
+@media(max-width:370px){.wts-quick-grid{gap:7px}.wts-quick-grid button{min-height:96px;padding:11px}.wts-category-strip .catalog-category{flex-basis:70px}.welcome-block{padding-right:88px!important}}
+@media(prefers-reduced-motion:reduce){.wts-quick-grid button,.wts-category-strip .catalog-category{transition:none!important}}
+</style></head>\`);
+
 export default {
  async fetch(request, env) {
   const url = new URL(request.url);
