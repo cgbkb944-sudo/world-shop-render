@@ -49,7 +49,7 @@ footer{padding:28px 0 38px;text-align:center;color:#71869b;font-size:12px;border
 const key=document.getElementById('vpnKey'),hint=document.getElementById('keyHint'),wrap=document.getElementById('qrWrap');
 const params=new URLSearchParams(location.hash.slice(1));
 const fromLink=params.get('key');
-if(fromLink){try{key.value=decodeURIComponent(fromLink)}catch(e){key.value=fromLink}history.replaceState(null,'',location.pathname+location.search);hint.textContent='Персональный ключ загружен. Скопируйте его или покажите QR-код.'}
+if(fromLink){key.value=fromLinkhistory.replaceState(null,'',location.pathname+location.search);hint.textContent='Персональный ключ загружен. Скопируйте его или покажите QR-код.'}
 document.getElementById('copyKey').addEventListener('click',async()=>{
 const value=key.value.trim();if(!value){hint.textContent='Сначала вставьте персональную VPN-ссылку.';return}
 try{await navigator.clipboard.writeText(value);hint.textContent='Ключ скопирован. Теперь вставьте его в приложение.'}catch(e){key.focus();key.select();hint.textContent='Выделите ссылку и скопируйте её вручную.'}
