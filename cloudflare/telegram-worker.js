@@ -4,6 +4,16 @@ const APP_URL = "https://world-tg-miniapp.worldtgshop.workers.dev/";
 const SITE_URL = "https://world-tg-site.worldtgshop.workers.dev/";
 const ADMIN_URL = "https://world-tg-admin.worldtgshop.workers.dev/";
 
+const VPN_TARIFFS = {
+  "1d": 1, "1w": 29, "1m": 119, "2m": 219,
+  "3m": 309, "4m": 399, "5m": 479, "6m": 549
+};
+async function vpnHmac(secret, value) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+  return [...new Uint8Array(signature)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 }
@@ -1335,6 +1345,9 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(product.status!=="active")return reply({error:"Товар больше недоступен для покупки."},404);
   if(Number(product.seller_id)===Number(user.telegram_id))return reply({error:"Нельзя купить собственный товар."},400);
   const type=product.product_type||"standard";
+  const vpnSubscription=type==="vpn_subscription";
+  let vpnTermCode="";
+  if(vpnSubscription){try{vpnTermCode=String(JSON.parse(product.private_data||"{}").term_code||"");}catch{}if(!VPN_TARIFFS[vpnTermCode]||Math.round(Number(product.price)*100)!==VPN_TARIFFS[vpnTermCode]*100)return reply({error:"Тариф WORLD VPN настроен некорректно. Покупка временно закрыта."},503);}
   if(["google_account","playstation_account","roblox_account","telegram_account"].includes(type))return reply({error:"Продажа и передача учётных данных отключены. Используйте официальные подарочные карты и цифровые коды.",delivery_unavailable:true},403);if(type==="digital_key"){if(!env.DIGITAL_DATA_ENCRYPTION_KEY)return reply({error:"Защищённая выдача цифровых ключей временно недоступна. Деньги не списаны."},503);const stock=await env.DB.prepare("SELECT id FROM digital_code_inventory WHERE product_id=? AND status='available' LIMIT 1").bind(productId).first();if(!stock)return reply({error:"Цифровые ключи закончились. Попробуйте позже."},409);}
   let autoGiftCard=null;if(type==="gift_card"){try{autoGiftCard=await openDigitalData(env,product.private_data);if(!autoGiftCard.code||!autoGiftCard.region||!autoGiftCard.denomination)throw new Error("gift_card_fields_missing");}catch{return reply({error:"Данные подарочной карты не готовы к выдаче. Деньги не списаны.",delivery_unavailable:true},503);}}
   const quantity=["telegram_stars","telegram_premium","robux"].includes(type)?Number(d.quantity):1;
@@ -1362,7 +1375,7 @@ if(path==="/api/buy"&&request.method==="POST"){
   }
   const premiumPrice=({3:1143.68,6:1470.45,12:2614.13})[quantity];const originalAmount=type==="telegram_premium"&&Number(product.seller_id)===8127900151?premiumPrice:Math.round(Number(product.price)*quantity*100)/100;
   if(!Number.isFinite(originalAmount)||originalAmount<=0||originalAmount>1e7)return reply({error:"Некорректная стоимость заказа."},400);
-  const promoCode=String(d.promo_code||"").trim().toUpperCase();let promoRecord=null,promoDiscount=0;if(promoCode){if(!/^[A-Z0-9-]{4,40}$/.test(promoCode))return reply({error:"Проверьте промокод."},400);promoRecord=await env.DB.prepare("SELECT id,code,promo_type,value,max_uses,uses_count,expires_at,is_active FROM promo_codes WHERE code=? AND is_active=1").bind(promoCode).first();if(!promoRecord)return reply({error:"Промокод не найден или отключён."},400);if(!["discount_fixed","discount_percent"].includes(promoRecord.promo_type))return reply({error:"Этот промокод предназначен для пополнения баланса, а не для покупки."},400);if(promoRecord.expires_at&&Date.parse(promoRecord.expires_at)<=Date.now())return reply({error:"Срок действия промокода истёк."},400);if(Number(promoRecord.uses_count)>=Number(promoRecord.max_uses))return reply({error:"Лимит активаций промокода исчерпан."},400);if(await latestPromoRedemption(env,user.telegram_id))return reply({error:promoCooldownMessage()},429);const used=await env.DB.prepare("SELECT 1 AS used FROM promo_redemptions WHERE promo_id=? AND user_id=?").bind(promoRecord.id,user.telegram_id).first();if(used)return reply({error:"Вы уже использовали этот промокод."},400);promoDiscount=promoRecord.promo_type==="discount_percent"?Math.round(originalAmount*Number(promoRecord.value))/100:Math.round(Number(promoRecord.value)*100)/100;promoDiscount=Math.min(promoDiscount,Math.max(0,originalAmount-0.01));}const amount=Math.round((originalAmount-promoDiscount)*100)/100,fee=Math.round(amount*3)/100,sellerAmount=Math.round((amount-fee)*100)/100;
+  const promoCode=String(d.promo_code||"").trim().toUpperCase();if(vpnSubscription&&promoCode)return reply({error:"Промокоды пока не применяются к тарифам WORLD VPN."},400);let promoRecord=null,promoDiscount=0;if(promoCode){if(!/^[A-Z0-9-]{4,40}$/.test(promoCode))return reply({error:"Проверьте промокод."},400);promoRecord=await env.DB.prepare("SELECT id,code,promo_type,value,max_uses,uses_count,expires_at,is_active FROM promo_codes WHERE code=? AND is_active=1").bind(promoCode).first();if(!promoRecord)return reply({error:"Промокод не найден или отключён."},400);if(!["discount_fixed","discount_percent"].includes(promoRecord.promo_type))return reply({error:"Этот промокод предназначен для пополнения баланса, а не для покупки."},400);if(promoRecord.expires_at&&Date.parse(promoRecord.expires_at)<=Date.now())return reply({error:"Срок действия промокода истёк."},400);if(Number(promoRecord.uses_count)>=Number(promoRecord.max_uses))return reply({error:"Лимит активаций промокода исчерпан."},400);if(await latestPromoRedemption(env,user.telegram_id))return reply({error:promoCooldownMessage()},429);const used=await env.DB.prepare("SELECT 1 AS used FROM promo_redemptions WHERE promo_id=? AND user_id=?").bind(promoRecord.id,user.telegram_id).first();if(used)return reply({error:"Вы уже использовали этот промокод."},400);promoDiscount=promoRecord.promo_type==="discount_percent"?Math.round(originalAmount*Number(promoRecord.value))/100:Math.round(Number(promoRecord.value)*100)/100;promoDiscount=Math.min(promoDiscount,Math.max(0,originalAmount-0.01));}const amount=Math.round((originalAmount-promoDiscount)*100)/100,fee=vpnSubscription?amount:Math.round(amount*3)/100,sellerAmount=vpnSubscription?0:Math.round((amount-fee)*100)/100;
   let idem=String(request.headers.get("idempotency-key")||"").trim();
   if(!/^[A-Za-z0-9._:-]{8,120}$/.test(idem))idem=siteHex(crypto.getRandomValues(new Uint8Array(16)));
   const prior=await env.DB.prepare("SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?").bind(user.telegram_id,idem).first();
@@ -1378,11 +1391,11 @@ if(path==="/api/buy"&&request.method==="POST"){
     env.DB.prepare("UPDATE promo_codes SET uses_count=uses_count+1 WHERE id=? AND changes()=1").bind(promoRecord?.id||0),
     env.DB.prepare("UPDATE digital_code_inventory SET status='sold',order_id=(SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?),sold_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM digital_code_inventory WHERE product_id=? AND status='available' ORDER BY id LIMIT 1) AND ?='digital_key' AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL)").bind(user.telegram_id,idem,productId,type,user.telegram_id,idem),
     env.DB.prepare("UPDATE products SET status='sold' WHERE id=? AND product_type='digital_key' AND status='active' AND NOT EXISTS(SELECT 1 FROM digital_code_inventory WHERE product_id=? AND status='available') AND EXISTS(SELECT 1 FROM digital_code_inventory WHERE product_id=? AND order_id=(SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?))").bind(productId,productId,productId,user.telegram_id,idem),
-    env.DB.prepare("UPDATE users SET seller_balance=seller_balance+?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL) AND ?<>'service_task'").bind(sellerAmount,product.seller_id,user.telegram_id,idem,type),
+    env.DB.prepare("UPDATE users SET seller_balance=seller_balance+?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL) AND ? NOT IN ('service_task','vpn_subscription')").bind(sellerAmount,product.seller_id,user.telegram_id,idem,type),
     env.DB.prepare("INSERT INTO shop_wallet(id,balance,updated_at) SELECT 1,?,CURRENT_TIMESTAMP WHERE EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL) AND ?<>'service_task' ON CONFLICT(id) DO UPDATE SET balance=shop_wallet.balance+excluded.balance,updated_at=CURRENT_TIMESTAMP").bind(fee,user.telegram_id,idem,type),
-    env.DB.prepare("INSERT INTO shop_ledger(amount,kind,reference,description) SELECT ?,'commission','order_'||order_id||'_fee',? FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL AND ?<>'service_task'").bind(fee,"Комиссия 3% по заказу",user.telegram_id,idem,type),
+    env.DB.prepare("INSERT INTO shop_ledger(amount,kind,reference,description) SELECT ?,CASE WHEN ?='vpn_subscription' THEN 'vpn_sale' ELSE 'commission' END,'order_'||order_id||'_fee',CASE WHEN ?='vpn_subscription' THEN 'Продажа WORLD VPN' ELSE ? END FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL AND ? NOT IN ('service_task','vpn_subscription') OR (telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL AND ?='vpn_subscription')").bind(fee,type,type,"Комиссия 3% по заказу",user.telegram_id,idem,type,user.telegram_id,idem,type),
     env.DB.prepare("INSERT INTO service_order_escrow(order_id,amount,commission,seller_amount,state) SELECT order_id,?,?,?,'awaiting_seller' FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL AND ?='service_task'").bind(amount,fee,sellerAmount,user.telegram_id,idem,type),
-    env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,?,'purchase','order_'||order_id,? FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL UNION ALL SELECT ?,?,'sale','order_'||order_id||'_seller',? FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL AND ?<>'service_task'").bind(user.telegram_id,-amount,"Покупка товара #",user.telegram_id,idem,product.seller_id,sellerAmount,"Продажа товара",user.telegram_id,idem,type),
+    env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,?,'purchase','order_'||order_id,? FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL UNION ALL SELECT ?,?,'sale','order_'||order_id||'_seller',? FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL AND ? NOT IN ('service_task','vpn_subscription')").bind(user.telegram_id,-amount,"Покупка товара #",user.telegram_id,idem,product.seller_id,sellerAmount,"Продажа товара",user.telegram_id,idem,type),
     ...(single?[env.DB.prepare("UPDATE products SET status='sold' WHERE id=? AND status='active' AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL)").bind(productId,user.telegram_id,idem)]:[])
    ]);
   }catch(e){console.error("purchase_batch_failed",String(e?.message||e));return reply({error:"Не удалось безопасно оформить заказ. Средства не списаны."},503);}
@@ -1393,20 +1406,38 @@ if(path==="/api/buy"&&request.method==="POST"){
    const fresh=await env.DB.prepare("SELECT balance FROM users WHERE telegram_id=?").bind(user.telegram_id).first();
    return reply({error:Number(fresh?.balance||0)<amount?"Недостаточно средств на балансе.":"Товар уже недоступен или промокод уже применён. Обновите каталог."},400);
   }
+  let vpnDelivery=null,vpnPending=false;
+  if(vpnSubscription){
+    if(!env.WORLD_SHOP_WEBHOOK_SECRET){vpnPending=true;}
+    else {
+      const payload=JSON.stringify({order_id:String(orderId),telegram_id:String(user.telegram_id),term_code:vpnTermCode,amount_rub:amount,payment_status:"paid"});
+      const signature=await vpnHmac(env.WORLD_SHOP_WEBHOOK_SECRET,payload);
+      try{
+        const endpoint=env.VPN_API?.fetch?env.VPN_API:new URL("https://world-vpn-api.worldtgshop.workers.dev");
+        const response=env.VPN_API?.fetch
+          ? await env.VPN_API.fetch(new Request("https://world-vpn-api.internal/api/shop/activate",{method:"POST",headers:{"content-type":"application/json","X-WORLD-SHOP-SIGNATURE":"sha256="+signature},body:payload}))
+          : await fetch("https://world-vpn-api.worldtgshop.workers.dev/api/shop/activate",{method:"POST",headers:{"content-type":"application/json","X-WORLD-SHOP-SIGNATURE":"sha256="+signature},body:payload});
+        const data=await response.json().catch(()=>({}));
+        if(response.ok&&data.subscription_url)vpnDelivery=data;
+        else vpnPending=true;
+      }catch(error){vpnPending=true;console.error("vpn_activation_request_failed",orderId,String(error?.message||error));}
+    }
+    if(vpnPending)await send(env,OWNER_ID,"⚠️ WORLD VPN: заказ #"+orderId+" оплачен, но ключ пока не выдан автоматически. Проверьте сервис WORLD VPN ADMIN.").catch(()=>{});
+  }
   if(serviceTask)await env.DB.prepare("INSERT INTO service_order_intake_drafts(telegram_id,order_id) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET order_id=excluded.order_id,created_at=CURRENT_TIMESTAMP").bind(user.telegram_id,orderId).run();
   const info=Object.entries(clean).map(([k,v])=>k+": "+String(v)).join("; ")||"Не требуются";
   let giftDelivery="";if(autoGiftCard)giftDelivery="\n\n🎁 ПОДАРОЧНАЯ КАРТА\nНоминал: "+autoGiftCard.denomination+"\nРегион: "+autoGiftCard.region+"\nКод: "+autoGiftCard.code;
 const manualAccount=type==="google_account"||type==="playstation_account";
   const accountNote=manualAccount?"\n\n🔐 ПЕРЕДАЧА АККАУНТА\nПродавец свяжется с вами в Telegram и передаст данные аккаунта напрямую. Пароль не хранится в WORLD TG SHOP. Если продавец не связался, откройте поддержку и укажите номер заказа.":"";
-  const buyerMsg="✅ ПОКУПКА ОФОРМЛЕНА УСПЕШНО\nЗаказ #"+orderId+"\nТовар: "+product.title+"\nКоличество: "+quantity+"\nСумма: "+amount.toFixed(2)+" ₽\nСтатус: оплачен"+(serviceTask?"\n\n📝 Введите данные для выполнения услуги: публичный @username или ID аккаунта и краткое описание задачи. Не отправляйте пароль, коды входа, 2FA или документы.\n\nПосле отправки данные поступят продавцу. Оплата удерживается до подтверждения результата.":"\nДанные заказа: "+info+giftDelivery+accountNote)+"\n\n"+(serviceTask?"Продавец получит данные после вашего сообщения.":"Продавец получил уведомление.");
+  const buyerMsg="✅ ПОКУПКА ОФОРМЛЕНА УСПЕШНО\nЗаказ #"+orderId+"\nТовар: "+product.title+"\nКоличество: "+quantity+"\nСумма: "+amount.toFixed(2)+" ₽\nСтатус: оплачен"+(vpnSubscription?(vpnDelivery?"\n\n🔐 ВАШ WORLD VPN\nСсылка подключения:\n"+vpnDelivery.subscription_url+"\nСрок до: "+new Date(vpnDelivery.expires_at*1000).toLocaleString("ru-RU"):"\n\n⏳ Оплата подтверждена. Ключ формируется автоматически. Не покупайте тариф повторно — мы отправим ключ отдельным сообщением."):(serviceTask?"\n\n📝 Введите данные для выполнения услуги: публичный @username или ID аккаунта и краткое описание задачи. Не отправляйте пароль, коды входа, 2FA или документы.\n\nПосле отправки данные поступят продавцу. Оплата удерживается до подтверждения результата.":"\nДанные заказа: "+info+giftDelivery+accountNote))+"\n\n"+(vpnSubscription?(vpnDelivery?"WORLD VPN готов к подключению.":"Если ключ не поступит, обратитесь в поддержку и укажите номер заказа."):(serviceTask?"Продавец получит данные после вашего сообщения.":"Продавец получил уведомление."));
   const sellerMsg="🛒 НОВЫЙ ЗАКАЗ #"+orderId+"\nТовар: "+product.title+"\nПокупатель: "+(user.username?"@"+user.username:user.telegram_id)+"\nКоличество: "+quantity+"\nСумма: "+amount.toFixed(2)+" ₽\nКомиссия магазина 3%: "+fee.toFixed(2)+" ₽\nК начислению продавцу: "+sellerAmount.toFixed(2)+" ₽\nДанные: "+info+(serviceTask?"\n\n🔒 Средства удерживаются до подтверждения покупателем или решения владельца. После выполнения отправьте /service_done "+orderId+" и приложите скриншот результата. Не запрашивайте пароли, коды входа или документы.":manualAccount?"\n\n🔐 Передача учётных данных отключена. Не запрашивайте пароли или коды.":"")
   const sellerProfile=serviceTask?await env.DB.prepare("SELECT username FROM users WHERE telegram_id=?").bind(product.seller_id).first():null;
   await Promise.all([
    send(env,user.telegram_id,buyerMsg,serviceTask?{inline_keyboard:[[{text:"💬 Открыть чат с продавцом",url:sellerProfile?.username?"https://t.me/"+String(sellerProfile.username).replace(/^@/,""):"tg://user?id="+product.seller_id}]]}:undefined).catch(e=>console.error("buyer_order_message_failed",String(e?.message||e))),
-   ...(!serviceTask?[send(env,product.seller_id,sellerMsg).catch(e=>console.error("seller_order_message_failed",String(e?.message||e)))] : []),
+   ...(!serviceTask&&!vpnSubscription?[send(env,product.seller_id,sellerMsg).catch(e=>console.error("seller_order_message_failed",String(e?.message||e)))] : []),
    ...(Number(product.seller_id)!==8127900151?[send(env,8127900151,"🔔 Новый заказ #"+orderId+": "+product.title+" на "+amount.toFixed(2)+" ₽; комиссия "+fee.toFixed(2)+" ₽").catch(e=>console.error("owner_order_message_failed",String(e?.message||e)))]:[])
   ]);
-  return reply({success:true,message:"Покупка успешно оформлена.",order_id:orderId,total:amount,quantity});
+  return reply({success:true,message:"Покупка успешно оформлена.",order_id:orderId,total:amount,quantity,...(vpnSubscription?{vpn_delivery:vpnDelivery,vpn_pending:vpnPending}:{})});
  }
 
  
