@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS vpn_orders (
   telegram_id TEXT NOT NULL,
   term_code TEXT NOT NULL,
   amount_rub INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('processing','completed','failed')),
+  status TEXT NOT NULL CHECK (status IN ('pending','processing','completed','failed')),
+  target_expires_at INTEGER NOT NULL,
   result_json TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT
