@@ -70,6 +70,9 @@ async function getClient(name, env) {
 async function provision(env, { name, telegramId, orderId, termCode, isTest = false, targetExpiresAt = null }) {
   const term = isTest ? { rub: 0, days: 1, months: 0 } : TARIFFS[termCode];
   if (!term) throw new Error("Unsupported tariff");
+  if (!isTest && (!Number.isInteger(Number(env.VPN_DEVICE_LIMIT)) || Number(env.VPN_DEVICE_LIMIT) < 1 || !Number.isFinite(Number(env.VPN_TRAFFIC_LIMIT_GB)) || Number(env.VPN_TRAFFIC_LIMIT_GB) < 0)) {
+    throw new Error("Customer device and traffic limits must be configured before sales");
+  }
   const existing = await getClient(name, env);
   const now = Math.floor(Date.now() / 1000);
   const nextExpiry = Number(targetExpiresAt) || addTerm(Math.max(now, expiryOf(existing)), term);
@@ -78,8 +81,8 @@ async function provision(env, { name, telegramId, orderId, termCode, isTest = fa
     result = await panel(env, "/clients/" + encodeURIComponent(name), "PATCH", { expires_at: nextExpiry });
   } else {
     result = await panel(env, "/create", "POST", {
-      name, expires_at: nextExpiry, device_limit: isTest ? 1 : Number(env.VPN_DEVICE_LIMIT || 1),
-      traffic_limit_gb: Number(env.VPN_TRAFFIC_LIMIT_GB || 0), manual: false
+      name, expires_at: nextExpiry, device_limit: isTest ? 1 : Number(env.VPN_DEVICE_LIMIT),
+      traffic_limit_gb: Number(env.VPN_TRAFFIC_LIMIT_GB), manual: false
     });
   }
   const client = clientFrom(result);
@@ -163,7 +166,7 @@ async function activatePaidOrder(request, env) {
     const result = await provision(env, { name, telegramId, orderId, termCode, targetExpiresAt });
     await env.DB.prepare("UPDATE vpn_orders SET status='completed',result_json=?,updated_at=datetime('now') WHERE order_id=?")
       .bind(JSON.stringify(result), orderId).run();
-    await tg(env, "sendMessage", { chat_id: telegramId, text: "Оплата WORLD VPN подтверждена!\n\nВаш ключ:\n" + result.subscription_url + "\n\nСрок действия: " + new Date(result.expires_at*1000).toISOString() });
+
     return json(result);
   } catch (e) {
     await env.DB.prepare("UPDATE vpn_orders SET status='failed',updated_at=datetime('now') WHERE order_id=?").bind(orderId).run();
