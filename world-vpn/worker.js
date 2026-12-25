@@ -67,12 +67,12 @@ async function getClient(name, env) {
   try { return clientFrom(await panel(env, "/clients/" + encodeURIComponent(name))); }
   catch (e) { if (e.status === 404) return null; throw e; }
 }
-async function provision(env, { name, telegramId, orderId, termCode, isTest = false }) {
+async function provision(env, { name, telegramId, orderId, termCode, isTest = false, targetExpiresAt = null }) {
   const term = isTest ? { rub: 0, days: 1, months: 0 } : TARIFFS[termCode];
   if (!term) throw new Error("Unsupported tariff");
   const existing = await getClient(name, env);
   const now = Math.floor(Date.now() / 1000);
-  const nextExpiry = addTerm(Math.max(now, expiryOf(existing)), term);
+  const nextExpiry = Number(targetExpiresAt) || addTerm(Math.max(now, expiryOf(existing)), term);
   let result;
   if (existing) {
     result = await panel(env, "/clients/" + encodeURIComponent(name), "PATCH", { expires_at: nextExpiry });
@@ -147,14 +147,20 @@ async function activatePaidOrder(request, env) {
   if (!orderId || !/^\d+$/.test(telegramId) || !tariff || body.payment_status !== "paid" || Number(body.amount_rub) !== tariff.rub) {
     return json({ error: "Invalid paid order payload" }, 400);
   }
-  const old = await env.DB.prepare("SELECT status, result_json FROM vpn_orders WHERE order_id=?").bind(orderId).first();
+  const old = await env.DB.prepare("SELECT status, result_json, target_expires_at FROM vpn_orders WHERE order_id=?").bind(orderId).first();
   if (old?.status === "completed" && old.result_json) return json(JSON.parse(old.result_json));
   if (old?.status === "processing") return json({ status: "processing", order_id: orderId }, 202);
-  await env.DB.prepare("INSERT INTO vpn_orders(order_id,telegram_id,term_code,amount_rub,status,created_at) VALUES(?,?,?,?, 'processing', datetime('now')) ON CONFLICT(order_id) DO NOTHING")
-    .bind(orderId, telegramId, termCode, tariff.rub).run();
   const name = "tg_" + telegramId;
+  const currentClient = await getClient(name, env);
+  const proposedExpiry = Number(old?.target_expires_at) || addTerm(Math.max(Math.floor(Date.now()/1000), expiryOf(currentClient)), tariff);
+  await env.DB.prepare("INSERT INTO vpn_orders(order_id,telegram_id,term_code,amount_rub,status,target_expires_at,created_at) VALUES(?,?,?,?, 'pending', ?, datetime('now')) ON CONFLICT(order_id) DO NOTHING")
+    .bind(orderId, telegramId, termCode, tariff.rub, proposedExpiry).run();
+  const claim = await env.DB.prepare("UPDATE vpn_orders SET status='processing',updated_at=datetime('now') WHERE order_id=? AND status IN ('pending','failed')").bind(orderId).run();
+  if (!Number(claim.meta?.changes || 0)) return json({ status: "processing", order_id: orderId }, 202);
+  const persisted = await env.DB.prepare("SELECT target_expires_at FROM vpn_orders WHERE order_id=?").bind(orderId).first();
+  const targetExpiresAt = Number(persisted?.target_expires_at);
   try {
-    const result = await provision(env, { name, telegramId, orderId, termCode });
+    const result = await provision(env, { name, telegramId, orderId, termCode, targetExpiresAt });
     await env.DB.prepare("UPDATE vpn_orders SET status='completed',result_json=?,updated_at=datetime('now') WHERE order_id=?")
       .bind(JSON.stringify(result), orderId).run();
     await tg(env, "sendMessage", { chat_id: telegramId, text: "Оплата WORLD VPN подтверждена!\n\nВаш ключ:\n" + result.subscription_url + "\n\nСрок действия: " + new Date(result.expires_at*1000).toISOString() });
