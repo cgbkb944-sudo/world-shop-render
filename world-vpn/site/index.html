@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07111f"><meta name="description" content="WORLD VPN — установка INCY и Happ, настройка и подключение к VPN.">
+<title>WORLD VPN — подключение</title>
+<style>
+:root{color-scheme:dark;--bg:#06101d;--panel:#0d1b2b;--panel2:#10243a;--line:#1e3852;--text:#eef7ff;--muted:#9bb0c5;--cyan:#37d6e8;--blue:#3985ff;--green:#57e0ae}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#123b5a 0,transparent 55%),var(--bg);color:var(--text);font:16px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+a{color:inherit;text-decoration:none}.wrap{width:min(980px,calc(100% - 32px));margin:auto}
+header{padding:22px 0;border-bottom:1px solid #ffffff12}.nav{display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{display:flex;align-items:center;gap:11px;font-weight:850;letter-spacing:.08em}.logo{width:38px;height:38px;border-radius:13px;background:linear-gradient(135deg,var(--cyan),var(--blue));display:grid;place-items:center;color:#03111e;font-weight:950;box-shadow:0 0 28px #37d6e844}.status{font-size:12px;color:var(--green);border:1px solid #57e0ae44;background:#57e0ae12;border-radius:99px;padding:7px 11px}
+.hero{text-align:center;padding:64px 0 42px}.eyebrow{display:inline-flex;gap:8px;align-items:center;color:var(--cyan);font-size:12px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}.hero h1{font-size:clamp(36px,7vw,64px);line-height:1.04;letter-spacing:-.045em;margin:18px 0 15px}.gradient{background:linear-gradient(90deg,#f5fbff,#5ee8f2 55%,#6ca8ff);-webkit-background-clip:text;background-clip:text;color:transparent}.hero p{max-width:620px;margin:0 auto;color:var(--muted);font-size:17px}
+.section{padding:22px 0 34px}.section-head{margin:0 0 17px}.section-head h2{font-size:25px;margin:0 0 5px;letter-spacing:-.02em}.section-head p{margin:0;color:var(--muted);font-size:14px}
+.apps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.card{background:linear-gradient(145deg,#10243a,#0a1726);border:1px solid var(--line);border-radius:22px;padding:22px;box-shadow:0 18px 45px #0003}.app-top{display:flex;align-items:center;gap:13px;margin-bottom:15px}.app-icon{width:54px;height:54px;border-radius:17px;background:#183650;display:grid;place-items:center;font-size:23px;font-weight:900;color:var(--cyan)}.app-name{font-size:21px;font-weight:800}.app-sub{color:var(--muted);font-size:13px}.card p{color:#bdcada;font-size:14px;min-height:44px}
+.btn{display:flex;justify-content:center;align-items:center;gap:9px;width:100%;border:0;border-radius:13px;padding:14px 16px;font-weight:800;font-size:15px;cursor:pointer;background:linear-gradient(100deg,var(--cyan),#579cff);color:#04121e;box-shadow:0 8px 25px #37d6e82b;transition:transform .18s,filter .18s}.btn:hover{transform:translateY(-2px);filter:brightness(1.08)}.btn.secondary{background:#142c43;border:1px solid #31516d;color:var(--text);box-shadow:none}.tiny{color:var(--muted);font-size:12px;margin-top:10px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.step{background:#0b1928;border:1px solid var(--line);border-radius:17px;padding:18px}.num{width:30px;height:30px;border-radius:10px;background:#153a51;color:var(--cyan);display:grid;place-items:center;font-weight:900;margin-bottom:12px}.step b{display:block;margin-bottom:5px}.step p{margin:0;color:var(--muted);font-size:13px}
+.keybox{border:1px solid #2b6477;background:linear-gradient(145deg,#0d2635,#0b1928);border-radius:22px;padding:22px}.keybox h2{margin:0 0 6px;font-size:24px}.keybox>p{margin:0 0 16px;color:var(--muted);font-size:14px}.keyinput{width:100%;min-height:100px;resize:vertical;border-radius:13px;border:1px solid #31516d;background:#06111d;color:#eaf7ff;padding:14px;font:13px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;outline:none}.keyinput:focus{border-color:var(--cyan);box-shadow:0 0 0 3px #37d6e822}.key-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.qrwrap{display:none;margin:18px auto 0;background:#fff;border-radius:16px;padding:14px;width:max-content;max-width:100%}.qrwrap canvas{max-width:100%;height:auto!important}.hint{font-size:12px;color:#a8c0d0;margin-top:12px}
+.notice{border:1px solid #3d5066;background:#0b1928;border-radius:15px;padding:15px;color:#c5d5e4;font-size:13px;margin-top:15px}
+footer{padding:28px 0 38px;text-align:center;color:#71869b;font-size:12px;border-top:1px solid #ffffff12;margin-top:26px}
+@media(max-width:680px){.hero{padding:48px 0 30px}.apps{grid-template-columns:1fr}.steps{grid-template-columns:1fr}.step{display:flex;gap:12px;align-items:flex-start}.num{flex:0 0 30px}.step p{font-size:13px}.card p{min-height:0}.key-actions{grid-template-columns:1fr}.status{font-size:11px}}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode/1.5.3/qrcode.min.js" defer></script>
+</head>
+<body>
+<header><div class="wrap nav"><div class="brand"><div class="logo">W</div><span>WORLD VPN</span></div><div class="status">● Инструкция подключения</div></div></header>
+<main class="wrap">
+<section class="hero"><div class="eyebrow">● Ваш доступ к сети</div><h1>Подключиться к <span class="gradient">WORLD VPN</span></h1><p>Установите приложение, добавьте персональную ссылку подключения и активируйте VPN. Всё займёт несколько минут.</p></section>
+<section class="section"><div class="section-head"><h2>1. Установите приложение</h2><p>Выберите один из поддерживаемых клиентов для Android.</p></div>
+<div class="apps">
+<article class="card"><div class="app-top"><div class="app-icon">I</div><div><div class="app-name">INCY</div><div class="app-sub">Google Play · Android</div></div></div><p>Установите INCY из Google Play. Приложение поддерживает импорт конфигураций по ссылке и QR-коду.</p><a class="btn" href="https://play.google.com/store/apps/details?id=llc.itdev.incy" target="_blank" rel="noopener">Установить INCY ↗</a><div class="tiny">Официальная страница приложения</div></article>
+<article class="card"><div class="app-top"><div class="app-icon">H</div><div><div class="app-name">Happ</div><div class="app-sub">Официальный APK · Android</div></div></div><p>Скачайте APK Happ из официального репозитория разработчика и установите файл на устройство.</p><a class="btn" href="https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk" target="_blank" rel="noopener">Скачать Happ APK ↓</a><div class="tiny">Если Android запросит разрешение на установку APK, разрешите его для браузера только на время установки.</div></article>
+</div></section>
+<section class="section"><div class="section-head"><h2>2. Добавьте ключ подключения</h2><p>Вставьте персональную ссылку, которую вы получили после покупки WORLD VPN.</p></div>
+<div class="keybox"><h2>Мой ключ подключения</h2><p>Ключ индивидуальный. Не отправляйте его посторонним и не публикуйте в открытом доступе.</p><textarea id="vpnKey" class="keyinput" placeholder="Вставьте сюда вашу персональную VPN-ссылку…"></textarea>
+<div class="key-actions"><button class="btn" id="copyKey" type="button">Скопировать ключ</button><button class="btn secondary" id="makeQr" type="button">Показать QR-код</button></div><div class="qrwrap" id="qrWrap"><canvas id="qrCanvas"></canvas></div><div class="hint" id="keyHint">После вставки ключа скопируйте его или покажите QR-код для импорта в приложении.</div></div>
+</section>
+<section class="section"><div class="section-head"><h2>3. Подключитесь</h2><p>Откройте установленное приложение и добавьте полученную подписку.</p></div>
+<div class="steps">
+<div class="step"><div class="num">1</div><div><b>Откройте INCY или Happ</b><p>Запустите приложение и найдите добавление профиля или подписки — обычно это кнопка «+».</p></div></div>
+<div class="step"><div class="num">2</div><div><b>Импортируйте ключ</b><p>Вставьте скопированную ссылку в поле импорта подписки либо отсканируйте QR-код с этой страницы.</p></div></div>
+<div class="step"><div class="num">3</div><div><b>Обновите и подключитесь</b><p>Сохраните профиль, обновите список серверов и нажмите кнопку подключения. Подтвердите системный запрос Android.</p></div></div>
+</div>
+<div class="notice">Если ссылка не добавляется, проверьте, что скопировали её полностью. Не публикуйте ключ в чатах и не передавайте его другим людям. При проблеме обратитесь в поддержку WORLD TG SHOP.</div>
+</section>
+</main>
+<footer><div class="wrap">WORLD VPN · Инструкция по установке и подключению<br>Ссылки на приложения ведут на официальные ресурсы разработчиков.</div></footer>
+<script>
+(function(){
+const key=document.getElementById('vpnKey'),hint=document.getElementById('keyHint'),wrap=document.getElementById('qrWrap');
+const params=new URLSearchParams(location.hash.slice(1));
+const fromLink=params.get('key');
+if(fromLink){key.value=fromLinkhistory.replaceState(null,'',location.pathname+location.search);hint.textContent='Персональный ключ загружен. Скопируйте его или покажите QR-код.'}
+document.getElementById('copyKey').addEventListener('click',async()=>{
+const value=key.value.trim();if(!value){hint.textContent='Сначала вставьте персональную VPN-ссылку.';return}
+try{await navigator.clipboard.writeText(value);hint.textContent='Ключ скопирован. Теперь вставьте его в приложение.'}catch(e){key.focus();key.select();hint.textContent='Выделите ссылку и скопируйте её вручную.'}
+});
+document.getElementById('makeQr').addEventListener('click',()=>{
+const value=key.value.trim();if(!value){hint.textContent='Сначала вставьте персональную VPN-ссылку.';return}
+if(!window.QRCode){hint.textContent='Генератор QR ещё загружается. Попробуйте через секунду.';return}
+wrap.style.display='block';QRCode.toCanvas(document.getElementById('qrCanvas'),value,{width:220,margin:2,errorCorrectionLevel:'M'},err=>{hint.textContent=err?'Не удалось создать QR-код. Используйте копирование ссылки.':'Отсканируйте QR-код камерой импорта в INCY или Happ.'});
+});
+})();
+</script>
+</body></html>

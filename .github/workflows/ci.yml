@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, security-hardening-v2]
+    branches: [main, security-hardening-v2, world-vpn-isolated-build]
   pull_request:
     branches: [main]
 jobs:
