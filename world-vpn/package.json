@@ -1,0 +1,8 @@
+{
+  "name": "world-vpn-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check worker.js"
+  }
+}
