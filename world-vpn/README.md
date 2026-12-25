@@ -27,8 +27,8 @@ Required Worker secrets:
 
 Worker variables:
 - `ADMIN_TELEGRAM_IDS` — comma-separated numeric Telegram IDs allowed to administer the bot.
-- `VPN_DEVICE_LIMIT` — customer device limit (defaults to 1).
-- `VPN_TRAFFIC_LIMIT_GB` — traffic cap in GB (0 means unlimited).
+- `VPN_DEVICE_LIMIT` — required customer device limit (positive integer).
+- `VPN_TRAFFIC_LIMIT_GB` — required customer traffic cap in GB (0 means unlimited). These values must be explicitly chosen before customer sales; the admin test key always uses 1 device.
 
 Binding:
 - `DB` — a dedicated D1 database for WORLD VPN only.
@@ -41,7 +41,7 @@ Never put secrets in GitHub, source files, issues, or chat.
 - `POST /telegram/webhook` — Telegram webhook with secret-token validation.
 - `POST /api/shop/activate` — accepts only HMAC-signed events from the shop backend after confirmed payment. It checks the tariff amount, is idempotent by order ID, provisions through H1Cloud and sends the subscription URL to the buyer.
 
-The Worker never accepts payment success from a browser/client. The shop must call the activation endpoint only after its own trusted payment confirmation.
+The Worker never accepts payment success from a browser/client. The shop must call the activation endpoint only after its own trusted balance deduction/order creation. The shop Worker signs the exact JSON body with the shared HMAC secret and delivers the returned subscription URL to the buyer. On the shop side, `WORLD_SHOP_WEBHOOK_SECRET` must be configured as a Worker secret on `world-tg-bot`; use the same value as `WORLD_SHOP_WEBHOOK_SECRET` on this Worker.
 
 ## Admin commands
 
