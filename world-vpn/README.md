@@ -37,6 +37,7 @@ Never put secrets in GitHub, source files, issues, or chat.
 
 ## Routes
 
+- `GET /` and `GET /guide` — responsive customer setup page with official INCY Google Play and Happ APK download links, key paste/import, copy and QR tools.
 - `GET /health` — health check.
 - `POST /telegram/webhook` — Telegram webhook with secret-token validation.
 - `POST /api/shop/activate` — accepts only HMAC-signed events from the shop backend after confirmed payment. It checks the tariff amount, is idempotent by order ID, provisions through H1Cloud and sends the subscription URL to the buyer.
@@ -54,3 +55,8 @@ The Worker never accepts payment success from a browser/client. The shop must ca
 The H1Cloud token previously shared in chat must be revoked and replaced before any live API request. After setting the new token as a Worker secret, verify the inbounds response and the returned subscription format before connecting customer orders. The test flow currently relies on H1Cloud panel defaults (`manual:false`) because the actual inbound IDs and protocol have not yet been verified.
 
 Do not deploy this Worker or change the live shop until the isolated D1 database, secrets, webhook, and H1Cloud test client have been verified.
+
+
+## Customer guide and key delivery
+
+The guide is served by `world-vpn-api` at `/` and `/guide`. It accepts a customer-specific guide URL with the subscription in the URL fragment (`#key=...`); the browser reads the fragment locally and removes it from the address bar. The fragment is not sent in the HTTP request. Treat the full customer link as a password: anyone who receives it can use that subscription until it is revoked or expires. The shop Worker branch formats the paid-order delivery as this guide URL instead of printing the raw key in the message. This shop-side change remains in the draft PR and is not live until reviewed, merged, and the required integration secrets are configured.
