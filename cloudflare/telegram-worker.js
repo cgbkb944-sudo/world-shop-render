@@ -1705,7 +1705,7 @@ export default {
           }
           await tg(env, "setMyCommands", { commands: [
             { command: "start", description: "Главное меню WORLD TG SHOP" },
-    { command: "menu", description: "Вернуться в главное меню" },
+            { command: "menu", description: "Вернуться в главное меню" },
             { command: "shop", description: "Открыть магазин" },
             { command: "profile", description: "Профиль и оба баланса" },
             { command: "balance", description: "Проверить баланс" },
