@@ -65,8 +65,9 @@ try {
   fail(`embedded Mini App JavaScript has a syntax error: ${error.message}`);
 }
 
-const inlineHandlers = [...html.matchAll(/on(?:click|change|submit|input|keyup|keydown)="([A-Za-z_$][\\w$]*)\\s*\\(/g)]
-  .map(match => match[1]);
+const inlineHandlers = [...html.matchAll(/on(?:click|change|submit|input|keyup|keydown)="([^"]+)"/g)]
+  .map(match => match[1].split("(")[0].trim())
+  .filter(handler => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(handler));
 for (const handler of new Set(inlineHandlers)) {
   if (!miniAppScript.includes(`function ${handler}(`) && !miniAppScript.includes(`async function ${handler}(`) && !miniAppScript.includes(`window.${handler} =`)) {
     fail(`inline handler ${handler} is not defined in the Mini App script`);
