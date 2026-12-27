@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 const source = readFileSync("cloudflare/miniapp-worker.js", "utf8");
+const backslash = String.fromCharCode(92);
 
 function fail(message) {
   console.error(`Mini App design check failed: ${message}`);
@@ -20,7 +21,7 @@ for (; stringEnd < source.length; stringEnd++) {
     escaped = false;
     continue;
   }
-  if (char === "\\\\") {
+  if (char === backslash) {
     escaped = true;
     continue;
   }
@@ -46,7 +47,7 @@ const requiredIds = [
 ];
 
 for (const id of requiredIds) {
-  if (!new RegExp(`\\\\bid=["']${id}["']`).test(html)) {
+  if (!html.includes(`id="${id}"`) && !html.includes(`id='${id}'`)) {
     fail(`required interface element #${id} is missing`);
   }
 }
@@ -55,7 +56,8 @@ if (!source.includes("Telegram.WebApp") || !source.includes("initData")) {
   fail("Telegram WebApp authentication integration is missing");
 }
 
-const styleMarker = 'id=\\\"wts-final-design-refresh\\\">';
+const escapedQuote = backslash + '"';
+const styleMarker = "id=" + escapedQuote + "wts-final-design-refresh" + escapedQuote + ">";
 const styleStart = source.indexOf(styleMarker);
 if (styleStart < 0) fail("final design stylesheet was not found");
 
@@ -95,7 +97,7 @@ escaped = false;
 for (const char of css) {
   if (quote) {
     if (escaped) escaped = false;
-    else if (char === "\\\\") escaped = true;
+    else if (char === backslash) escaped = true;
     else if (char === quote) quote = null;
     continue;
   }
