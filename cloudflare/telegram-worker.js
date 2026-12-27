@@ -589,7 +589,8 @@ async function handleMessage(env, message) {
       if(welcomeSticker)await tg(env,"sendSticker",{chat_id:chatId,sticker:welcomeSticker}).catch(()=>{});
       const savedEmojis=await botSetting(env,"welcome_emojis");
       if(savedEmojis){try{const saved=JSON.parse(savedEmojis);if(saved.text)await sendEntities(env,chatId,saved.text,saved.entities||[]);}catch(e){console.warn("welcome_emojis_invalid",String(e?.message||e));}}
-      await send(env, chatId, greeting, homeMarkup());
+      const account = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first();
+      await send(env, chatId, greeting, homeMarkup(["owner", "admin"].includes(account?.role)));
       return;
     }
     const action = ({ "/menu": "home", "/balance": "balance", "/profile": "profile", "/orders": "orders", "/support": "support", "/help": "help" })[command];
