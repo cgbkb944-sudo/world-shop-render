@@ -36,9 +36,9 @@ async function send(env, chatId, text, replyMarkup) {
 }
 function homeMarkup(isAdmin = false) {
   const rows = [
-    [{ text: "✦ ОТКРЫТЬ WORLD TG SHOP", web_app: { url: APP_URL } }],
-    [{ text: "🛍 Каталог товаров", callback_data: "bot:catalog" }, { text: "📦 Мои заказы", callback_data: "bot:orders" }],
-    [{ text: "💳 Мой баланс", callback_data: "bot:balance" }, { text: "👤 Профиль", callback_data: "bot:profile" }],
+    [{ text: "🛍 Открыть магазин", web_app: { url: APP_URL } }],
+    [{ text: "Каталог", callback_data: "bot:catalog" }, { text: "📦 Мои заказы", callback_data: "bot:orders" }],
+    [{ text: "💳 Баланс", callback_data: "bot:balance" }, { text: "👤 Профиль", callback_data: "bot:profile" }],
     [{ text: "➕ Пополнить", callback_data: "bot:topup" }, { text: "🎟 Промокод", callback_data: "bot:promo" }],
     [{ text: "🎧 Поддержка", web_app: { url: APP_URL + "?tab=support" } }, { text: "🏪 Стать продавцом", callback_data: "bot:apply" }],
     [{ text: "ℹ️ Помощь и правила", callback_data: "bot:help" }]
@@ -148,7 +148,7 @@ async function createBotStarsTopup(env,chatId,userId,rawAmount){
  }
 }
 async function screen(env, action, id) {
-  if (action === "home") { const account = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first(); return { text: "✦ WORLD TG SHOP\nТВОЙ МАГАЗИН ПРЯМО В TELEGRAM\n\nЦифровые товары, безопасные покупки и поддержка в одном месте.\n\nВыбери нужный раздел ниже или открой Mini App для полного каталога.", markup: homeMarkup(["owner","admin"].includes(account?.role)) }; }
+  if (action === "home") { const account = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first(); return { text: "✦ WORLD TG SHOP\n\nЦифровые товары и услуги прямо в Telegram.\n\nОткройте магазин для выбора и оформления заказа. Здесь также доступны баланс, пополнение, история покупок и поддержка.", markup: homeMarkup(["owner","admin"].includes(account?.role)) }; }
   if (action === "profile") return { text: await profileText(env, id), markup: { inline_keyboard: [
     [{ text: "💳 Перейти к балансу", callback_data: "bot:balance" }],
     [{ text: "🚀 Открыть приложение", web_app: { url: APP_URL } }],
@@ -199,19 +199,19 @@ async function screen(env, action, id) {
     const lines = (q.results || []).map(t => "• " + (t.description || t.type) + ": " + (Number(t.amount) > 0 ? "+" : "") + Number(t.amount).toFixed(2) + " ₽");
     return { text: "📜 ИСТОРИЯ ОПЕРАЦИЙ\n\n" + (lines.join("\n") || "Операций пока нет."), markup: { inline_keyboard: [[{ text: "⬅️ К балансу", callback_data: "bot:balance" }]] } };
   }
-  if (action === "topup") return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВыберите сумму. Оплата проходит через официальный счёт Telegram Stars.\n\nКурс: 1 ⭐ = 1 ₽. Минимум 10 ₽. Для своей суммы отправьте /topup 250.", markup: { inline_keyboard: [
+  if (action === "topup") return { text: "➕ ПОПОЛНЕНИЕ БАЛАНСА\n\nВыберите сумму, чтобы получить счёт Telegram Stars.\n\n1 ⭐ = 1 ₽ · Минимум 10 ₽.\nНужна другая сумма? Отправьте /topup 250, заменив 250 на нужное количество рублей.", markup: { inline_keyboard: [
     [{ text: "⭐ 100 ₽", callback_data: "bot:topup:100" }, { text: "⭐ 300 ₽", callback_data: "bot:topup:300" }],
     [{ text: "⭐ 500 ₽", callback_data: "bot:topup:500" }, { text: "⭐ 1 000 ₽", callback_data: "bot:topup:1000" }],
     [{ text: "⬅️ К балансу", callback_data: "bot:balance" }]
   ] } };
-  if (action === "promo") return { text: "🎟 АКТИВАЦИЯ ПРОМОКОДА\n\nОтправьте команду в таком формате:\n/promo ВАШ_КОД\n\nОдин Telegram-аккаунт может активировать только один промокод за 24 часа. Промокоды на скидку при покупке вводятся при оформлении заказа.", markup: { inline_keyboard: [
+  if (action === "promo") return { text: "🎟 ПРОМОКОД\n\nЧтобы активировать промокод, отправьте:\n/promo ВАШ_КОД\n\nС одного Telegram-аккаунта можно активировать один промокод за 24 часа. Промокоды на скидку вводятся при оформлении покупки в магазине.", markup: { inline_keyboard: [
     [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
   ] } };
   if (action === "support") return { text: "🆘 ПОДДЕРЖКА\n\nНапишите сюда сообщение с описанием проблемы. Укажите номер заказа или платежа, если он есть. Также можно открыть поддержку в приложении.", markup: { inline_keyboard: [
     [{ text: "💬 Открыть поддержку", web_app: { url: APP_URL + "?tab=support" } }],
     [{ text: "⬅️ Главное меню", callback_data: "bot:home" }]
   ] } };
-  return { text: "ℹ️ ПОМОЩЬ WORLD TG SHOP\n\n🛍 Каталог — доступные товары.\n💳 Баланс — баланс и история.\n➕ Пополнение — способы оплаты.\n🎟 Промокод — команда /promo КОД (один раз в 24 часа).\n📦 Заказы — последние покупки.\n👤 Профиль — ваши данные.\n🛠 Продавец услуги: /service_done НОМЕР_ЗАКАЗА, затем прикрепите скриншот.\n🆘 Поддержка — помощь по оплате и заказам.", markup: homeMarkup() };
+  return { text: "ℹ️ ПОМОЩЬ WORLD TG SHOP\n\n🛍 Каталог: товары и оформление покупки.\n📦 Заказы: статусы и последние покупки.\n💳 Баланс: средства и история операций.\n➕ Пополнение: счёт Telegram Stars или команда /topup 250.\n🎟 Промокод: команда /promo КОД.\n👤 Профиль: ваши данные и роль.\n🛠 Продавец услуги: /service_done НОМЕР_ЗАКАЗА, затем отправьте скриншот результата.\n🆘 Поддержка: напишите сообщение в этот чат или откройте раздел поддержки в магазине.\n\nКоманда /menu возвращает в главное меню.", markup: homeMarkup() };
 }
 async function editOrSend(env, query, result) {
   try {
@@ -543,7 +543,7 @@ async function handleMessage(env, message) {
     await send(env,chatId,result.ok?"✅ "+result.message:"⚠️ "+result.error,homeMarkup());
     return;
   }
-  if (["/start", "/shop", "/help", "/balance", "/profile", "/orders", "/support", "/apply"].includes(command)) {
+  if (["/start", "/menu", "/shop", "/help", "/balance", "/profile", "/orders", "/support", "/apply"].includes(command)) {
     if (!(await requireMembership(env, id, chatId))) return;
     const startArg=command==="/start"?(text.split(/\s+/)[1]||""):"";
     if(command==="/start"&&/^web_[a-f0-9]{24}$/i.test(startArg)){
@@ -565,6 +565,7 @@ async function handleMessage(env, message) {
         await tg(env, "setChatMenuButton", { chat_id: chatId, menu_button: { type: "web_app", text: "Магазин", web_app: { url: APP_URL } } });
         await tg(env, "setMyCommands", { scope: { type: "chat", chat_id: chatId }, commands: [
           { command: "start", description: "Главное меню WORLD TG SHOP" },
+          { command: "menu", description: "Вернуться в главное меню" },
           { command: "shop", description: "Открыть магазин" },
           { command: "profile", description: "Профиль и оба баланса" },
           { command: "balance", description: "Проверить баланс" },
@@ -582,16 +583,17 @@ async function handleMessage(env, message) {
       const first = String(message.from.first_name || "").slice(0, 60);
       const setting = await env.DB.prepare("SELECT setting_value FROM bot_settings WHERE setting_key='welcome_text'").first();
       const greeting = setting?.setting_value ? setting.setting_value.replace(/\{name\}/g, first || "друг") :
-        "✨ WORLD TG SHOP\n\n" + (first ? "Привет, " + first + "! " : "Добро пожаловать! ") +
-        "Твой цифровой магазин прямо в Telegram.\n\n🛍 Выбирай товары, следи за заказами и управляй балансом в одном месте.\n⚡ Новинки и специальные предложения появляются в каталоге.\n\nВыбери нужный раздел ниже:";
+        "✦ WORLD TG SHOP\n\n" + (first ? "Привет, " + first + "!\n\n" : "Добро пожаловать!\n\n") +
+        "Цифровые товары и услуги прямо в Telegram.\n\n🛍 Каталог и оформление заказов\n📦 Статусы покупок\n💳 Баланс и пополнение\n🎧 Поддержка внутри магазина\n\nВыберите нужный раздел:";
       const welcomeSticker=await botSetting(env,"welcome_sticker_id");
       if(welcomeSticker)await tg(env,"sendSticker",{chat_id:chatId,sticker:welcomeSticker}).catch(()=>{});
       const savedEmojis=await botSetting(env,"welcome_emojis");
       if(savedEmojis){try{const saved=JSON.parse(savedEmojis);if(saved.text)await sendEntities(env,chatId,saved.text,saved.entities||[]);}catch(e){console.warn("welcome_emojis_invalid",String(e?.message||e));}}
-      await send(env, chatId, greeting, homeMarkup());
+      const account = await env.DB.prepare("SELECT role FROM users WHERE telegram_id=?").bind(id).first();
+      await send(env, chatId, greeting, homeMarkup(["owner", "admin"].includes(account?.role)));
       return;
     }
-    const action = ({ "/balance": "balance", "/profile": "profile", "/orders": "orders", "/support": "support", "/help": "help" })[command];
+    const action = ({ "/menu": "home", "/balance": "balance", "/profile": "profile", "/orders": "orders", "/support": "support", "/help": "help" })[command];
     const result = await screen(env, action, id);
     await send(env, chatId, result.text, result.markup);
     return;
@@ -680,6 +682,7 @@ async function setupWebhook(request, env, url) {
   });
   await tg(env, "setMyCommands", { commands: [
     { command: "start", description: "Главное меню WORLD TG SHOP" },
+    { command: "menu", description: "Вернуться в главное меню" },
     { command: "shop", description: "Открыть магазин" },
     { command: "profile", description: "Профиль и оба баланса" },
     { command: "balance", description: "Проверить баланс" },
@@ -1582,7 +1585,7 @@ export default {
       const expectedUrl="https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
       const current=await tg(env,"getWebhookInfo");
       if(current.url!==expectedUrl) await tg(env,"setWebhook",{url:expectedUrl,secret_token:env.TELEGRAM_WEBHOOK_SECRET,allowed_updates:["message","callback_query","pre_checkout_query"],drop_pending_updates:false});
-      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"topup",description:"Пополнить баланс через Telegram Stars"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"},{command:"promo",description:"Активировать промокод"}]});
+      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"menu",description:"Вернуться в главное меню"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"topup",description:"Пополнить баланс через Telegram Stars"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"},{command:"promo",description:"Активировать промокод"}]});
     } catch(error) { console.error("webhook_scheduled_setup_failed",String(error?.message||error)); }
   },
   async fetch(request, env) {
@@ -1703,6 +1706,7 @@ export default {
           }
           await tg(env, "setMyCommands", { commands: [
             { command: "start", description: "Главное меню WORLD TG SHOP" },
+            { command: "menu", description: "Вернуться в главное меню" },
             { command: "shop", description: "Открыть магазин" },
             { command: "profile", description: "Профиль и оба баланса" },
             { command: "balance", description: "Проверить баланс" },
