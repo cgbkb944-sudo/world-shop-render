@@ -1429,7 +1429,7 @@ if(path==="/api/buy"&&request.method==="POST"){
    if(!/^[A-Za-z0-9_]{5,32}$/.test(recipient))return reply({error:"Укажите корректный username получателя Telegram."},400);
    clean.recipient_username="@"+recipient;
    if(type==="telegram_stars")clean.quantity=quantity;else clean.duration_months=quantity;
-  }else if(type==="vpn_subscription"){const region=String(details.region||"").toLowerCase();if(!["es","de"].includes(region))return reply({error:"Выберите регион подключения: Германия или Испания."},400);clean.region=region;}else if(type==="subscription"||type==="loyalty_points"){
+  }else if(type==="vpn_subscription"){const region=String(details.region||"").toLowerCase();if(region){if(!["es","de"].includes(region))return reply({error:"Выберите регион подключения: Германия или Испания."},400);clean.region=region;}}else if(type==="subscription"||type==="loyalty_points"){
    const accountName=String(details.account||"").trim().slice(0,120);
    if(accountName.length<3)return reply({error:"Укажите аккаунт или идентификатор для зачисления."},400);
    clean.account=accountName;
