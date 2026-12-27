@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { Script } from "node:vm";
 
 const source = readFileSync("cloudflare/miniapp-worker.js", "utf8");
 const backslash = String.fromCharCode(92);
@@ -34,6 +35,42 @@ try {
   html = JSON.parse(source.slice(stringStart, stringEnd + 1));
 } catch {
   fail("embedded Mini App HTML is not a valid JavaScript string");
+}
+
+const scriptPrefix = ',"/script.js":';
+const scriptMarker = source.indexOf(scriptPrefix, stringEnd);
+if (scriptMarker < 0) fail("embedded Mini App JavaScript was not found");
+const scriptStringStart = scriptMarker + scriptPrefix.length;
+let scriptStringEnd = scriptStringStart + 1;
+escaped = false;
+for (; scriptStringEnd < source.length; scriptStringEnd++) {
+  const char = source[scriptStringEnd];
+  if (escaped) {
+    escaped = false;
+    continue;
+  }
+  if (char === backslash) {
+    escaped = true;
+    continue;
+  }
+  if (char === '"') break;
+}
+if (scriptStringEnd >= source.length) fail("embedded Mini App JavaScript string is not closed");
+
+let miniAppScript;
+try {
+  miniAppScript = JSON.parse(source.slice(scriptStringStart, scriptStringEnd + 1));
+  new Script(miniAppScript, { filename: "miniapp-script.js" });
+} catch (error) {
+  fail(`embedded Mini App JavaScript has a syntax error: ${error.message}`);
+}
+
+const inlineHandlers = [...html.matchAll(/on(?:click|change|submit|input|keyup|keydown)="([A-Za-z_$][\\w$]*)\\s*\\(/g)]
+  .map(match => match[1]);
+for (const handler of new Set(inlineHandlers)) {
+  if (!miniAppScript.includes(`function ${handler}(`) && !miniAppScript.includes(`async function ${handler}(`) && !miniAppScript.includes(`window.${handler} =`)) {
+    fail(`inline handler ${handler} is not defined in the Mini App script`);
+  }
 }
 
 const requiredIds = [
