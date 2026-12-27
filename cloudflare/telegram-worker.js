@@ -564,7 +564,8 @@ async function handleMessage(env, message) {
       try {
         await tg(env, "setChatMenuButton", { chat_id: chatId, menu_button: { type: "web_app", text: "Магазин", web_app: { url: APP_URL } } });
         await tg(env, "setMyCommands", { scope: { type: "chat", chat_id: chatId }, commands: [
-          { command: "start", description: "Главное меню WORLD TG SHOP" },\n          { command: "menu", description: "Вернуться в главное меню" },
+          { command: "start", description: "Главное меню WORLD TG SHOP" },
+          { command: "menu", description: "Вернуться в главное меню" },
           { command: "shop", description: "Открыть магазин" },
           { command: "profile", description: "Профиль и оба баланса" },
           { command: "balance", description: "Проверить баланс" },
@@ -582,8 +583,8 @@ async function handleMessage(env, message) {
       const first = String(message.from.first_name || "").slice(0, 60);
       const setting = await env.DB.prepare("SELECT setting_value FROM bot_settings WHERE setting_key='welcome_text'").first();
       const greeting = setting?.setting_value ? setting.setting_value.replace(/\{name\}/g, first || "друг") :
-        "✨ WORLD TG SHOP\n\n" + (first ? "Привет, " + first + "! " : "Добро пожаловать! ") +
-        "Твой цифровой магазин прямо в Telegram.\n\n🛍 Выбирай товары, следи за заказами и управляй балансом в одном месте.\n⚡ Новинки и специальные предложения появляются в каталоге.\n\nВыбери нужный раздел ниже:";
+        "✦ WORLD TG SHOP\n\n" + (first ? "Привет, " + first + "!\n\n" : "Добро пожаловать!\n\n") +
+        "Цифровые товары и услуги прямо в Telegram.\n\n🛍 Каталог и оформление заказов\n📦 Статусы покупок\n💳 Баланс и пополнение\n🎧 Поддержка внутри магазина\n\nВыберите нужный раздел:";
       const welcomeSticker=await botSetting(env,"welcome_sticker_id");
       if(welcomeSticker)await tg(env,"sendSticker",{chat_id:chatId,sticker:welcomeSticker}).catch(()=>{});
       const savedEmojis=await botSetting(env,"welcome_emojis");
