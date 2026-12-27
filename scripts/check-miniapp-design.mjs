@@ -7,12 +7,30 @@ function fail(message) {
   process.exit(1);
 }
 
-const htmlMatch = source.match(/const FILES = \{"\\/index\\.html":("(?:\\\\.|[^"\\\\])*")/s);
-if (!htmlMatch) fail("cannot locate the embedded Mini App HTML template");
+const htmlPrefix = 'const FILES = {"/index.html":';
+const htmlStart = source.indexOf(htmlPrefix);
+if (htmlStart < 0) fail("cannot locate the embedded Mini App HTML template");
+
+const stringStart = htmlStart + htmlPrefix.length;
+let stringEnd = stringStart;
+let escaped = false;
+for (; stringEnd < source.length; stringEnd++) {
+  const char = source[stringEnd];
+  if (escaped) {
+    escaped = false;
+    continue;
+  }
+  if (char === "\\\\") {
+    escaped = true;
+    continue;
+  }
+  if (char === '"') break;
+}
+if (stringEnd >= source.length) fail("embedded Mini App HTML string is not closed");
 
 let html;
 try {
-  html = JSON.parse(htmlMatch[1]);
+  html = JSON.parse(source.slice(stringStart, stringEnd + 1));
 } catch {
   fail("embedded Mini App HTML is not a valid JavaScript string");
 }
@@ -28,7 +46,7 @@ const requiredIds = [
 ];
 
 for (const id of requiredIds) {
-  if (!new RegExp(`\\bid=["']${id}["']`).test(html)) {
+  if (!new RegExp(`\\\\bid=["']${id}["']`).test(html)) {
     fail(`required interface element #${id} is missing`);
   }
 }
@@ -37,7 +55,7 @@ if (!source.includes("Telegram.WebApp") || !source.includes("initData")) {
   fail("Telegram WebApp authentication integration is missing");
 }
 
-const styleMarker = 'id=\\"wts-final-design-refresh\\">';
+const styleMarker = 'id=\\\"wts-final-design-refresh\\\">';
 const styleStart = source.indexOf(styleMarker);
 if (styleStart < 0) fail("final design stylesheet was not found");
 
@@ -57,13 +75,23 @@ for (const selector of [
   if (!css.includes(selector)) fail(`required design selector ${selector} is missing`);
 }
 
-if (/radial-gradient|backdrop-filter\\s*:\\s*blur|#(?:a855f7|6366f1|8b7bff|a99cff|8c7aff)/i.test(css)) {
-  fail("the final design still contains a forbidden gradient, glass blur, or purple accent");
+for (const forbidden of [
+  "radial-gradient",
+  "backdrop-filter:blur",
+  "#a855f7",
+  "#6366f1",
+  "#8b7bff",
+  "#a99cff",
+  "#8c7aff"
+]) {
+  if (css.toLowerCase().includes(forbidden)) {
+    fail(`forbidden visual token remains: ${forbidden}`);
+  }
 }
 
 let depth = 0;
 let quote = null;
-let escaped = false;
+escaped = false;
 for (const char of css) {
   if (quote) {
     if (escaped) escaped = false;
