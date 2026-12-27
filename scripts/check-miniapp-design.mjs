@@ -13,7 +13,7 @@ const htmlStart = source.indexOf(htmlPrefix);
 if (htmlStart < 0) fail("cannot locate the embedded Mini App HTML template");
 
 const stringStart = htmlStart + htmlPrefix.length;
-let stringEnd = stringStart;
+let stringEnd = stringStart + 1;
 let escaped = false;
 for (; stringEnd < source.length; stringEnd++) {
   const char = source[stringEnd];
@@ -56,8 +56,7 @@ if (!source.includes("Telegram.WebApp") || !source.includes("initData")) {
   fail("Telegram WebApp authentication integration is missing");
 }
 
-const escapedQuote = backslash + '"';
-const styleMarker = "id=" + escapedQuote + "wts-final-design-refresh" + escapedQuote + ">";
+const styleMarker = 'id="wts-final-design-refresh">';
 const styleStart = source.indexOf(styleMarker);
 if (styleStart < 0) fail("final design stylesheet was not found");
 
