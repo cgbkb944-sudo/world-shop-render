@@ -101,6 +101,16 @@ if (!source.includes("/api/key/activate") || !source.includes("/api/transfers/re
   fail("activation and balance-transfer redemption endpoints are not wired");
 }
 
+for (const guard of [
+  "Array.isArray(d.withdrawals)",
+  "Array.isArray(d.purchases)",
+  "Array.isArray(d.sales)",
+  "Array.isArray(d.transfers)",
+  "Array.isArray(d.transactions)"
+]) {
+  if (!source.includes(guard)) fail(`missing defensive API array guard: ${guard}`);
+}
+
 const styleMarker = 'id="wts-final-design-refresh">';
 const styleStart = source.indexOf(styleMarker);
 if (styleStart < 0) fail("final design stylesheet was not found");
