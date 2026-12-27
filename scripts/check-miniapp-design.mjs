@@ -1,0 +1,83 @@
+import { readFileSync } from "node:fs";
+
+const source = readFileSync("cloudflare/miniapp-worker.js", "utf8");
+
+function fail(message) {
+  console.error(`Mini App design check failed: ${message}`);
+  process.exit(1);
+}
+
+const htmlMatch = source.match(/const FILES = \{"\\/index\\.html":("(?:\\\\.|[^"\\\\])*")/s);
+if (!htmlMatch) fail("cannot locate the embedded Mini App HTML template");
+
+let html;
+try {
+  html = JSON.parse(htmlMatch[1]);
+} catch {
+  fail("embedded Mini App HTML is not a valid JavaScript string");
+}
+
+const requiredIds = [
+  "app",
+  "tab-main",
+  "tab-history",
+  "tab-profile",
+  "products-list",
+  "payAmount",
+  "user-balance"
+];
+
+for (const id of requiredIds) {
+  if (!new RegExp(`\\bid=["']${id}["']`).test(html)) {
+    fail(`required interface element #${id} is missing`);
+  }
+}
+
+if (!source.includes("Telegram.WebApp") || !source.includes("initData")) {
+  fail("Telegram WebApp authentication integration is missing");
+}
+
+const styleMarker = 'id=\\"wts-final-design-refresh\\">';
+const styleStart = source.indexOf(styleMarker);
+if (styleStart < 0) fail("final design stylesheet was not found");
+
+const cssStart = styleStart + styleMarker.length;
+const cssEnd = source.indexOf("</style>", cssStart);
+if (cssEnd < 0) fail("final design stylesheet is not closed");
+
+const css = source.slice(cssStart, cssEnd);
+for (const selector of [
+  ".store-header",
+  ".welcome-block",
+  ".catalog-heading",
+  ".product-item",
+  ".balance-hero",
+  ".nav"
+]) {
+  if (!css.includes(selector)) fail(`required design selector ${selector} is missing`);
+}
+
+if (/radial-gradient|backdrop-filter\\s*:\\s*blur|#(?:a855f7|6366f1|8b7bff|a99cff|8c7aff)/i.test(css)) {
+  fail("the final design still contains a forbidden gradient, glass blur, or purple accent");
+}
+
+let depth = 0;
+let quote = null;
+let escaped = false;
+for (const char of css) {
+  if (quote) {
+    if (escaped) escaped = false;
+    else if (char === "\\\\") escaped = true;
+    else if (char === quote) quote = null;
+    continue;
+  }
+  if (char === '"' || char === "'") quote = char;
+  else if (char === "{") depth++;
+  else if (char === "}") {
+    depth--;
+    if (depth < 0) fail("CSS has an unexpected closing brace");
+  }
+}
+if (quote || depth !== 0) fail("CSS has an unclosed string or brace");
+
+console.log("Mini App design checks passed: core screens, Telegram integration, design selectors, and CSS structure.");
