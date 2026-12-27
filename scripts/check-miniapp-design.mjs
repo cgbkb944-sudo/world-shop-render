@@ -56,6 +56,13 @@ if (!source.includes("Telegram.WebApp") || !source.includes("initData")) {
   fail("Telegram WebApp authentication integration is missing");
 }
 
+if (!source.includes("async function activateKey()")) {
+  fail("key activation handler is missing");
+}
+if (!source.includes("/api/key/activate") || !source.includes("/api/transfers/redeem")) {
+  fail("activation and balance-transfer redemption endpoints are not wired");
+}
+
 const styleMarker = 'id="wts-final-design-refresh">';
 const styleStart = source.indexOf(styleMarker);
 if (styleStart < 0) fail("final design stylesheet was not found");
