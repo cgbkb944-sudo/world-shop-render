@@ -1408,7 +1408,7 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(Number(product.seller_id)===Number(user.telegram_id))return reply({error:"Нельзя купить собственный товар."},400);
   const type=product.product_type||"standard";
   let vpnMeta=null;
-  if(type==="vpn_subscription"){try{vpnMeta=JSON.parse(String(product.private_data||"{}"));}catch{return reply({error:"Настройки VPN-товара повреждены. Обратитесь в поддержку."},503);}if(!["es","de"].includes(vpnMeta.region)||!VPN_TARIFFS[vpnMeta.term_code]||Math.round(Number(product.price))!==VPN_TARIFFS[vpnMeta.term_code])return reply({error:"VPN-тариф настроен неверно. Покупка не выполнена."},409);}
+  if(type==="vpn_subscription"){try{vpnMeta=JSON.parse(String(product.private_data||"{}"));}catch{return reply({error:"Настройки VPN-товара повреждены. Обратитесь в поддержку."},503);}const requestedRegion=String(d.details?.region||vpnMeta.region||"").toLowerCase();if(!["es","de"].includes(requestedRegion)||!VPN_TARIFFS[vpnMeta.term_code]||Math.round(Number(product.price))!==VPN_TARIFFS[vpnMeta.term_code])return reply({error:"Выберите доступный регион VPN и проверьте тариф."},409);vpnMeta.region=requestedRegion;}
   if(["google_account","playstation_account","roblox_account","telegram_account"].includes(type))return reply({error:"Продажа и передача учётных данных отключены. Используйте официальные подарочные карты и цифровые коды.",delivery_unavailable:true},403);if(type==="digital_key"){if(!env.DIGITAL_DATA_ENCRYPTION_KEY)return reply({error:"Защищённая выдача цифровых ключей временно недоступна. Деньги не списаны."},503);const stock=await env.DB.prepare("SELECT id FROM digital_code_inventory WHERE product_id=? AND status='available' LIMIT 1").bind(productId).first();if(!stock)return reply({error:"Цифровые ключи закончились. Попробуйте позже."},409);}
   let autoGiftCard=null;if(type==="gift_card"){try{autoGiftCard=await openDigitalData(env,product.private_data);if(!autoGiftCard.code||!autoGiftCard.region||!autoGiftCard.denomination)throw new Error("gift_card_fields_missing");}catch{return reply({error:"Данные подарочной карты не готовы к выдаче. Деньги не списаны.",delivery_unavailable:true},503);}}
   const quantity=["telegram_stars","telegram_premium","robux"].includes(type)?Number(d.quantity):1;
@@ -1429,7 +1429,7 @@ if(path==="/api/buy"&&request.method==="POST"){
    if(!/^[A-Za-z0-9_]{5,32}$/.test(recipient))return reply({error:"Укажите корректный username получателя Telegram."},400);
    clean.recipient_username="@"+recipient;
    if(type==="telegram_stars")clean.quantity=quantity;else clean.duration_months=quantity;
-  }else if(type==="subscription"||type==="loyalty_points"){
+  }else if(type==="vpn_subscription"){const region=String(details.region||"").toLowerCase();if(!["es","de"].includes(region))return reply({error:"Выберите регион подключения: Германия или Испания."},400);clean.region=region;}else if(type==="subscription"||type==="loyalty_points"){
    const accountName=String(details.account||"").trim().slice(0,120);
    if(accountName.length<3)return reply({error:"Укажите аккаунт или идентификатор для зачисления."},400);
    clean.account=accountName;
