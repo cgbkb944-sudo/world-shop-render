@@ -75,10 +75,15 @@ for (const selector of [
 ]) {
   if (!css.includes(selector)) fail(`required design selector ${selector} is missing`);
 }
+if (!css.includes("padding:24px 104px 18px 20px") || !css.includes("padding:21px 88px 16px 15px")) {
+  fail("welcome layout does not reserve space for the Volt mascot on mobile");
+}
+
 
 for (const forbidden of [
   "radial-gradient",
   "backdrop-filter:blur",
+  "drop-shadow",
   "#a855f7",
   "#6366f1",
   "#8b7bff",
