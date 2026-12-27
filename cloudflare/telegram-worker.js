@@ -681,6 +681,7 @@ async function setupWebhook(request, env, url) {
   });
   await tg(env, "setMyCommands", { commands: [
     { command: "start", description: "Главное меню WORLD TG SHOP" },
+    { command: "menu", description: "Вернуться в главное меню" },
     { command: "shop", description: "Открыть магазин" },
     { command: "profile", description: "Профиль и оба баланса" },
     { command: "balance", description: "Проверить баланс" },
@@ -1583,7 +1584,7 @@ export default {
       const expectedUrl="https://world-tg-bot.worldtgshop.workers.dev/webhooks/telegram";
       const current=await tg(env,"getWebhookInfo");
       if(current.url!==expectedUrl) await tg(env,"setWebhook",{url:expectedUrl,secret_token:env.TELEGRAM_WEBHOOK_SECRET,allowed_updates:["message","callback_query","pre_checkout_query"],drop_pending_updates:false});
-      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"topup",description:"Пополнить баланс через Telegram Stars"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"},{command:"promo",description:"Активировать промокод"}]});
+      await tg(env,"setMyCommands",{commands:[{command:"start",description:"Главное меню WORLD TG SHOP"},{command:"menu",description:"Вернуться в главное меню"},{command:"shop",description:"Открыть магазин"},{command:"profile",description:"Профиль и оба баланса"},{command:"balance",description:"Проверить баланс"},{command:"topup",description:"Пополнить баланс через Telegram Stars"},{command:"orders",description:"Мои заказы"},{command:"help",description:"Помощь"},{command:"support",description:"Поддержка"},{command:"promo",description:"Активировать промокод"}]});
     } catch(error) { console.error("webhook_scheduled_setup_failed",String(error?.message||error)); }
   },
   async fetch(request, env) {
@@ -1704,6 +1705,7 @@ export default {
           }
           await tg(env, "setMyCommands", { commands: [
             { command: "start", description: "Главное меню WORLD TG SHOP" },
+    { command: "menu", description: "Вернуться в главное меню" },
             { command: "shop", description: "Открыть магазин" },
             { command: "profile", description: "Профиль и оба баланса" },
             { command: "balance", description: "Проверить баланс" },
