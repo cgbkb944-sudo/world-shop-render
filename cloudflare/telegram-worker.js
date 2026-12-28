@@ -1077,14 +1077,15 @@ if(path==="/api/products/manage"&&request.method==="GET"){
  if(path.startsWith("/api/owner/sellers/")&&request.method==="GET"){
   if(!user||user.role!=="owner")return reply({error:"Недостаточно прав."},403);
   const id=Number(path.split("/")[4]);if(!Number.isSafeInteger(id)||id<1)return reply({error:"Неверный пользователь."},400);
-  const [u,p,o]=await Promise.all([
+  const [u,p,o,t]=await Promise.all([
    env.DB.prepare("SELECT telegram_id,username,role,balance,seller_balance FROM users WHERE telegram_id=?").bind(id).first(),
    env.DB.prepare("SELECT id,title,price,status,created_at FROM products WHERE seller_id=? ORDER BY created_at DESC LIMIT 100").bind(id).all(),
-   env.DB.prepare("SELECT o.id,o.amount,o.status,o.created_at,p.title FROM orders o JOIN products p ON p.id=o.product_id WHERE o.seller_id=? ORDER BY o.created_at DESC LIMIT 100").bind(id).all()
+   env.DB.prepare("SELECT o.id,o.amount,o.status,o.created_at,p.title FROM orders o JOIN products p ON p.id=o.product_id WHERE o.seller_id=? ORDER BY o.created_at DESC LIMIT 100").bind(id).all(),
+   env.DB.prepare("SELECT amount,type,description,created_at FROM transactions WHERE telegram_id=? ORDER BY created_at DESC LIMIT 100").bind(id).all()
   ]);
   if(!u)return reply({error:"Пользователь не найден."},404);
   const totalEarned=(o.results||[]).filter(x=>["paid","delivered","completed"].includes(x.status)).reduce((a,x)=>a+Number(x.amount||0),0);
-  return reply({user:u,products:p.results||[],orders:o.results||[],totalEarned});
+  return reply({user:u,products:p.results||[],orders:o.results||[],transactions:t.results||[],totalEarned});
  }
  if(path==="/api/withdrawals"&&request.method==="POST"){
   if(!user||!["seller","admin","owner"].includes(user.role))return reply({error:"Недостаточно прав."},403);
