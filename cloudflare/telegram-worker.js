@@ -1443,6 +1443,43 @@ if(path==="/api/buy"&&request.method==="POST"){
   if(prior?.order_id)return reply({success:true,order_id:Number(prior.order_id),total:amount,quantity,duplicate:true});
   if(type==="vpn_subscription"&&vpnMeta?.term_code==="1d"){const trialUsed=await env.DB.prepare("SELECT 1 AS used FROM vpn_trial_claims WHERE telegram_id=?").bind(user.telegram_id).first();if(trialUsed)return reply({error:"Пробную VPN-подписку на 1 день можно купить только один раз на аккаунт. Выберите платный тариф."},409);}
   const buyerDetails=JSON.stringify(clean),single=["gift_card"].includes(type),serviceTask=type==="service_task";
+  // VPN purchases use a dedicated minimal transaction. This avoids unrelated
+  // product-delivery statements aborting the entire order batch.
+  if(type==="vpn_subscription"){
+   try{
+    await env.DB.batch([
+     env.DB.prepare("INSERT OR IGNORE INTO vpn_trial_claims(telegram_id,idempotency_key) SELECT ?,? WHERE ?='1d' AND EXISTS(SELECT 1 FROM users WHERE telegram_id=? AND balance>=?) AND NOT EXISTS(SELECT 1 FROM vpn_trial_claims WHERE telegram_id=?)").bind(user.telegram_id,idem,vpnMeta.term_code,user.telegram_id,amount,user.telegram_id),
+     env.DB.prepare("UPDATE users SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND balance>=? AND EXISTS(SELECT 1 FROM products WHERE id=? AND status='active' AND product_type='vpn_subscription' AND (seller_id<>? OR (?='vpn_subscription' AND ?=?))) AND (?<>'1d' OR EXISTS(SELECT 1 FROM vpn_trial_claims WHERE telegram_id=? AND idempotency_key=?))").bind(amount,user.telegram_id,amount,productId,user.telegram_id,type,user.telegram_id,OWNER_ID,vpnMeta.term_code,user.telegram_id,idem),
+     env.DB.prepare("INSERT INTO orders(buyer_id,seller_id,product_id,amount,commission,status,buyer_details) SELECT ?,p.seller_id,p.id,?,?,'paid',? FROM products p WHERE p.id=? AND p.status='active' AND changes()=1 RETURNING id").bind(user.telegram_id,amount,fee,buyerDetails,productId),
+     env.DB.prepare("INSERT INTO web_purchase_keys(telegram_id,idempotency_key,order_id) SELECT ?,?,last_insert_rowid() WHERE changes()=1").bind(user.telegram_id,idem),
+     env.DB.prepare("INSERT INTO vpn_subscription_deliveries(order_id,region,term_code,amount_rub,status) SELECT order_id,?,?,?,'pending' FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL").bind(vpnMeta.region,vpnMeta.term_code,Math.round(Number(product.price)),user.telegram_id,idem),
+     env.DB.prepare("UPDATE vpn_trial_claims SET order_id=(SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?) WHERE telegram_id=? AND idempotency_key=? AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL)").bind(user.telegram_id,idem,user.telegram_id,idem,user.telegram_id,idem),
+     env.DB.prepare("UPDATE users SET seller_balance=seller_balance+?,updated_at=CURRENT_TIMESTAMP WHERE telegram_id=? AND telegram_id<>? AND EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL)").bind(sellerAmount,product.seller_id,user.telegram_id,user.telegram_id,idem),
+     env.DB.prepare("INSERT INTO shop_wallet(id,balance,updated_at) SELECT 1,?,CURRENT_TIMESTAMP WHERE EXISTS(SELECT 1 FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL) ON CONFLICT(id) DO UPDATE SET balance=shop_wallet.balance+excluded.balance,updated_at=CURRENT_TIMESTAMP").bind(fee,user.telegram_id,idem),
+     env.DB.prepare("INSERT INTO shop_ledger(amount,kind,reference,description) SELECT ?,'commission','order_'||order_id||'_fee','Комиссия 3% по VPN-заказу' FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL").bind(fee,user.telegram_id,idem),
+     env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,?,'purchase','order_'||order_id,'Покупка VPN-подписки' FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL UNION ALL SELECT ?,?,'sale','order_'||order_id||'_seller','Продажа VPN-подписки' FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=? AND order_id IS NOT NULL AND ?<>?").bind(user.telegram_id,-amount,user.telegram_id,idem,product.seller_id,sellerAmount,user.telegram_id,idem,product.seller_id,user.telegram_id)
+    ]);
+   }catch(e){
+    console.error("vpn_purchase_batch_failed",JSON.stringify({product_id:productId,buyer_id:String(user.telegram_id),error:String(e?.message||e)}));
+    return reply({error:"Не удалось создать VPN-заказ. Баланс не списан. Техническая ошибка записана для исправления."},503);
+   }
+   const savedVpn=await env.DB.prepare("SELECT order_id FROM web_purchase_keys WHERE telegram_id=? AND idempotency_key=?").bind(user.telegram_id,idem).first();
+   const vpnOrderId=Number(savedVpn?.order_id||0);
+   if(!vpnOrderId){
+    if(vpnMeta.term_code==="1d"&&await env.DB.prepare("SELECT 1 AS used FROM vpn_trial_claims WHERE telegram_id=?").bind(user.telegram_id).first())return reply({error:"Пробная VPN-подписка на 1 день доступна только один раз на аккаунт."},409);
+    const fresh=await env.DB.prepare("SELECT balance FROM users WHERE telegram_id=?").bind(user.telegram_id).first();
+    return reply({error:Number(fresh?.balance||0)<amount?"Недостаточно средств на балансе.":"Не удалось создать заказ: товар изменился или уже недоступен."},400);
+   }
+   let delivery=null;
+   try{delivery=await ensureVpnSubscriptionDelivery(env,vpnOrderId);}catch(e){console.error("vpn_subscription_delivery_pending",vpnOrderId,String(e?.message||e));}
+   const buyerText=delivery
+    ?"✅ VPN-ПОДПИСКА АКТИВИРОВАНА\nЗаказ #"+vpnOrderId+"\nРегион: "+(delivery.region==="es"?"Испания":"Германия")+"\nДоступ до: "+new Date(delivery.expires_at*1000).toLocaleString("ru-RU")+"\n\nСсылка: "+delivery.subscription_url
+    :"✅ ЗАКАЗ СОЗДАН\nЗаказ #"+vpnOrderId+"\nVPN-подписка: "+product.title+"\nСумма: "+amount.toFixed(2)+" ₽\n\n⏳ Сервер выдаёт доступ. Ссылка появится в разделе «Мои заказы» автоматически.";
+   await send(env,user.telegram_id,buyerText,delivery?{inline_keyboard:[[{text:"🔗 Открыть VPN-подписку",url:delivery.subscription_url}]]}:undefined).catch(e=>console.error("vpn_buyer_message_failed",vpnOrderId,String(e?.message||e)));
+   if(Number(product.seller_id)!==Number(user.telegram_id))await send(env,product.seller_id,"🛒 Продажа VPN-подписки #"+vpnOrderId+"\n"+product.title+" · "+amount.toFixed(2)+" ₽\nК начислению: "+sellerAmount.toFixed(2)+" ₽").catch(()=>{});
+   if(String(user.telegram_id)!==OWNER_ID)await send(env,OWNER_ID,"🔔 Новый VPN-заказ #"+vpnOrderId+" · "+product.title+" · "+amount.toFixed(2)+" ₽").catch(()=>{});
+   return reply({success:true,message:"VPN-заказ успешно создан.",order_id:vpnOrderId,total:amount,quantity,vpn_delivery_pending:!delivery,...(delivery?{delivery}:{})});
+  }
   let result;
   try{
    result=await env.DB.batch([
