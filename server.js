@@ -3,7 +3,7 @@
 // Keep this Render web service healthy and redirect visitors to the live site.
 import http from "node:http";
 
-const target = "https://world-tg-site.worldtgshop.workers.dev";
+const target = "https://world-tg-miniapp.worldtgshop.workers.dev";
 const port = Number(process.env.PORT || 10000);
 
 const server = http.createServer((request, response) => {
