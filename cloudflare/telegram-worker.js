@@ -1695,7 +1695,7 @@ export default {
       console.error("payment_expiry_cleanup_failed", String(error?.message || error));
     }
     try {
-      const pendingVpn=await env.DB.prepare("SELECT order_id,buyer_id FROM vpn_subscription_deliveries JOIN orders ON orders.id=vpn_subscription_deliveries.order_id WHERE vpn_subscription_deliveries.status IN ('pending','failed') AND vpn_subscription_deliveries.attempts<20 AND vpn_subscription_deliveries.updated_at<=datetime('now','-5 minutes') ORDER BY vpn_subscription_deliveries.created_at ASC LIMIT 5").all();
+      const pendingVpn=await env.DB.prepare("SELECT order_id,buyer_id FROM vpn_subscription_deliveries JOIN orders ON orders.id=vpn_subscription_deliveries.order_id WHERE vpn_subscription_deliveries.status IN ('pending','failed') AND vpn_subscription_deliveries.attempts<100 AND vpn_subscription_deliveries.updated_at<=datetime('now','-5 minutes') ORDER BY vpn_subscription_deliveries.created_at ASC LIMIT 5").all();
       for(const row of pendingVpn.results||[]){try{const delivery=await ensureVpnSubscriptionDelivery(env,row.order_id);await send(env,row.buyer_id,"✅ ВАША WORLD VPN-ПОДПИСКА ГОТОВА\n\nСсылка для подключения:\n"+delivery.subscription_url+"\n\nДействует до: "+new Date(delivery.expires_at*1000).toLocaleString("ru-RU"),{inline_keyboard:[[{text:"🔗 Открыть VPN-подписку",url:delivery.subscription_url}]]}).catch(e=>console.error("vpn_buyer_notification_failed",row.order_id,String(e?.message||e)));}catch(e){console.error("vpn_delivery_retry_failed",row.order_id,String(e?.message||e));}}
     } catch(error) { console.error("vpn_delivery_outbox_failed",String(error?.message||error)); }
     if(!env.BOT_TOKEN)return;
