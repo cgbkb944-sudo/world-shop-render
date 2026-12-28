@@ -775,8 +775,11 @@ async function ensureVpnSubscriptionDelivery(env, orderId) {
     const payload = JSON.stringify({order_id:String(orderId),telegram_id:String(current.buyer_id),region:claim.region,term_code:claim.term_code,payment_status:"paid",amount_rub:Number(claim.amount_rub)});
     const signature = await vpnSignature(env.WORLD_SHOP_WEBHOOK_SECRET, payload);
     const response = await fetch("https://world-vpn-render.onrender.com/api/shop/activate", {method:"POST",headers:{"content-type":"application/json","x-world-shop-signature":"sha256="+signature},body:payload,signal:AbortSignal.timeout(30000)});
-    const result = await response.json().catch(()=>({}));
-    if (!response.ok || typeof result.subscription_url !== "string" || !result.subscription_url.startsWith("https://") || !Number(result.expires_at)) throw new Error("VPN-сервер временно не выдал подписку.");
+    const responseText = await response.text();
+    let result = {};
+    try { result = responseText ? JSON.parse(responseText) : {}; } catch { result = { raw_response: responseText.slice(0,500) }; }
+    if (!response.ok) throw new Error("vpn_http_" + response.status + ": " + String(result.error || result.message || result.raw_response || "empty_response").slice(0,300));
+    if (typeof result.subscription_url !== "string" || !result.subscription_url.startsWith("https://") || !Number(result.expires_at)) throw new Error("vpn_invalid_response: " + JSON.stringify(result).slice(0,300));
     const expiresAt = Number(result.expires_at);
     await env.DB.batch([
       env.DB.prepare("UPDATE vpn_subscription_deliveries SET status='delivered',subscription_url=?,expires_at=?,last_error=NULL,updated_at=CURRENT_TIMESTAMP WHERE order_id=?").bind(result.subscription_url,expiresAt,orderId),
@@ -784,7 +787,7 @@ async function ensureVpnSubscriptionDelivery(env, orderId) {
     ]);
     return {type:"vpn_subscription",region:claim.region,term_code:claim.term_code,subscription_url:result.subscription_url,expires_at:expiresAt};
   } catch (error) {
-    await env.DB.prepare("UPDATE vpn_subscription_deliveries SET status='failed',last_error='provisioning_failed',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='processing'").bind(orderId).run().catch(()=>{});
+    await env.DB.prepare("UPDATE vpn_subscription_deliveries SET status='failed',last_error=?,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='processing'").bind(String(error?.message||"provisioning_failed").slice(0,500),orderId).run().catch(()=>{});
     throw error;
   }
 }
