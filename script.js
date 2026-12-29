@@ -144,6 +144,44 @@ function setUserBan(ban){
 }
 
 
+async function loadSellerDashboard(){
+ const box=document.getElementById('seller-recent-orders');if(!box)return;
+ box.textContent='Загружаем статистику…';
+ try{
+  const r=await apiFetch('/api/seller/dashboard'),d=await r.json();if(!r.ok)throw new Error(d.error||'Ошибка');
+  const s=d.summary||{},p=d.products||{};
+  document.getElementById('seller-sales-total').textContent=rub(s.sales_total);
+  document.getElementById('seller-earned-total').textContent=rub(s.earned_total);
+  document.getElementById('seller-orders-count').textContent=Number(s.orders_count||0);
+  document.getElementById('seller-open-orders').textContent=Number(s.open_orders||0);
+  document.getElementById('seller-active-products').textContent=Number(p.active_products||0);
+  document.getElementById('seller-pending-products').textContent=Number(p.pending_products||0);
+  const rows=Array.isArray(d.recent)?d.recent:[];
+  box.innerHTML=rows.length?rows.map(o=>'<div class="data-row"><div><b>#'+escapeHtml(o.id)+' · '+escapeHtml(o.title)+'</b><small>'+escapeHtml(o.buyer||'Покупатель')+' · '+escapeHtml(o.status)+' · '+new Date(o.created_at).toLocaleString('ru-RU')+'</small></div><strong>'+rub(o.amount)+'</strong></div>').join(''):'<p>Заказов пока нет.</p>';
+ }catch(e){box.textContent=e.message;}
+}
+async function loadReferrals(){
+ const link=document.getElementById('referral-link');if(!link)return;
+ try{
+  const r=await apiFetch('/api/referrals'),d=await r.json();if(!r.ok)throw new Error(d.error||'Не удалось загрузить реферальную систему');
+  link.value=d.link||'';
+  const s=d.stats||{};
+  document.getElementById('referral-invited').textContent=Number(s.invited_count||0);
+  document.getElementById('referral-paid').textContent=rub(s.paid_total);
+  document.getElementById('referral-pending').textContent=rub(s.pending_total);
+  document.getElementById('referral-orders').textContent=Number(s.rewarded_orders||0);
+  const invited=Array.isArray(d.invited)?d.invited:[];
+  document.getElementById('referral-invited-list').innerHTML=invited.length?invited.map(x=>'<div class="data-row"><div><b>'+escapeHtml(x.username?'@'+x.username:(x.display_name||'Пользователь'))+'</b><small>'+Number(x.purchases||0)+' покупок · '+new Date(x.created_at).toLocaleString('ru-RU')+'</small></div></div>').join(''):'<p>Пока никто не зарегистрировался по ссылке.</p>';
+  const rewards=Array.isArray(d.rewards)?d.rewards:[];
+  document.getElementById('referral-rewards-list').innerHTML=rewards.length?rewards.map(x=>'<div class="data-row"><div><b>Заказ #'+escapeHtml(x.order_id)+' · '+escapeHtml(x.status==='paid'?'Начислено':'Ожидает')+'</b><small>'+new Date(x.created_at).toLocaleString('ru-RU')+(x.available_at?' · доступно '+new Date(x.available_at).toLocaleString('ru-RU'):'')+'</small></div><strong>+'+rub(x.reward_amount)+'</strong></div>').join(''):'<p>Вознаграждений пока нет.</p>';
+ }catch(e){link.value='';document.getElementById('referral-copy-status').textContent=e.message;}
+}
+async function copyReferralLink(){
+ const link=document.getElementById('referral-link')?.value||'',out=document.getElementById('referral-copy-status');
+ if(!link){out.textContent='Ссылка ещё не создана.';return;}
+ try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(link);else{const input=document.getElementById('referral-link');input.select();document.execCommand('copy');}out.textContent='Ссылка скопирована.';}catch{out.textContent='Не удалось скопировать ссылку. Выдели её вручную.';}
+}
+
 async function loadSellerWallet(){
  try{const r=await apiFetch('/api/seller/wallet'),d=await r.json();if(!r.ok)throw new Error(d.error||'Ошибка');
   document.getElementById('seller-balance').textContent=rub(d.balance);
@@ -215,8 +253,12 @@ apiFetch('/api/user', {
     if(data.role==='support'||data.role==='admin') document.getElementById('owner-key-gen').classList.add('hidden');
     
     if(data.role === 'owner') document.getElementById('owner-key-gen').style.display = 'block';
-    if(data.role==='seller'||data.role==='admin')document.getElementById('seller-wallet-card').classList.remove('hidden');
-    if(data.role==='seller'||data.role==='admin')loadSellerWallet();
+    if(data.role==='seller'||data.role==='admin'){
+        document.getElementById('seller-wallet-card').classList.remove('hidden');
+        document.getElementById('seller-dashboard-card').classList.remove('hidden');
+        loadSellerWallet();
+        loadSellerDashboard();
+    }
     if(data.role==='seller')loadSellerProducts();
 
     if(data.role === 'seller' || data.role === 'admin' || data.role === 'owner') {
@@ -756,7 +798,7 @@ function switchTab(tabName, element) {
       if(['owner','support'].includes(currentRole)) { loadModeration(); loadManageProducts(); }
     }
     if(tabName === 'history') loadHistory();
-    if(tabName === 'profile') loadMyActivity();
+    if(tabName === 'profile') { loadMyActivity(); loadReferrals(); if(['seller','admin'].includes(currentRole)) loadSellerDashboard(); }
 }
 
 function loadAdminStats() {
@@ -831,7 +873,7 @@ async function saveProfileSettings(){
 async function loadMyActivity(){
  const box=document.getElementById('my-activity');if(!box)return;
  try{
-  const d=await apiFetch('/api/my/activity').then(r=>r.json());if(d.error)throw new Error(d.error);
+  const d=await apiFetch('/api/my/activity').then(r=>r.json());if(d.error)throw new Error(d.error);d.purchases=Array.isArray(d.purchases)?d.purchases:[];d.sales=Array.isArray(d.sales)?d.sales:[];d.transfers=Array.isArray(d.transfers)?d.transfers:[];
   const render=(arr,kind)=>arr.map(x=>{const details=kind==='sale'&&x.buyer_details&&Object.keys(x.buyer_details).length?Object.entries(x.buyer_details).map(([k,v])=>k+': '+v).join(' · '):'';return '<div class="data-row"><div><b>'+escapeHtml(x.title||('Перевод #'+x.id))+'</b><small>'+escapeHtml(x.status)+' · '+new Date(x.created_at).toLocaleString('ru-RU')+(details?' · '+escapeHtml(details):'')+'</small></div><strong>'+rub(x.amount)+'</strong>'+(kind==='purchase'&&x.status!=='refunded'&&['owner','support'].includes(currentRole)?'<button onclick="refundOrder('+x.id+')">Возврат</button>':'')+'</div>';}).join('');
   box.innerHTML='<h4>Покупки</h4>'+(d.purchases.length?d.purchases.map(x=>'<div class="data-row"><div><b>'+escapeHtml(x.title)+'</b><small>'+escapeHtml(x.store_name||'Магазин')+' · '+escapeHtml(x.status)+' · '+new Date(x.created_at).toLocaleString('ru-RU')+'</small></div><strong>'+rub(x.amount)+'</strong>'+(kindRefundAllowed()&&x.status!=='refunded'?'<button onclick="refundOrder('+x.id+')">Возврат</button>':'')+'</div>').join(''):'<p>Покупок пока нет</p>')+'<h4>Продажи</h4>'+(d.sales.length?render(d.sales,'sale'):'<p>Продаж пока нет</p>')+'<h4>Переводы</h4>'+(d.transfers.length?d.transfers.map(x=>'<div class="data-row"><div><b>'+(x.direction==='sent'?'Отправлено':'Получено')+'</b><small>'+escapeHtml(x.status)+' · '+new Date(x.created_at).toLocaleString('ru-RU')+'</small></div><strong>'+rub(x.amount)+'</strong></div>').join(''):'<p>Переводов пока нет</p>');
  }catch(e){box.textContent=e.message;}
