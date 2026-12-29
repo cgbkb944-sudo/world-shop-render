@@ -26,3 +26,5 @@ CREATE TABLE IF NOT EXISTS referral_rewards (
   paid_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_referral_rewards_referrer_status ON referral_rewards(referrer_id, status, available_at);
+
+INSERT OR IGNORE INTO schema_migrations(version) VALUES('20261229_referrals_seller_dashboard');
