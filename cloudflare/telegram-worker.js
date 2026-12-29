@@ -508,6 +508,19 @@ async function recordReferralReward(env,orderId,buyerId){
  await env.DB.prepare("INSERT OR IGNORE INTO referral_rewards(referrer_id,referred_id,order_id,order_amount,shop_commission,reward_amount,status,available_at) VALUES(?,?,?,?,?,?,'pending',datetime('now','+7 days'))").bind(referral.referrer_id,buyerId,orderId,Number(order.amount||0),commission,reward).run();
 }
 
+async function releaseMatureReferralRewards(env,referrerId=null){
+ await env.DB.prepare("UPDATE referral_rewards SET status='void' WHERE status='pending' AND (? IS NULL OR referrer_id=?) AND EXISTS(SELECT 1 FROM orders o WHERE o.id=referral_rewards.order_id AND o.status IN ('refunded','cancelled'))").bind(referrerId,referrerId).run();
+ const due=await env.DB.prepare("SELECT id,referrer_id,order_id FROM referral_rewards WHERE status='pending' AND available_at<=CURRENT_TIMESTAMP AND (? IS NULL OR referrer_id=?) AND EXISTS(SELECT 1 FROM orders o WHERE o.id=referral_rewards.order_id AND o.status NOT IN ('refunded','cancelled') AND NOT EXISTS(SELECT 1 FROM service_order_escrow e WHERE e.order_id=o.id AND e.state<>'released')) ORDER BY id ASC LIMIT 250").bind(referrerId,referrerId).all();
+ for(const reward of due.results||[]){
+  await env.DB.batch([
+   env.DB.prepare("UPDATE referral_rewards SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND available_at<=CURRENT_TIMESTAMP AND EXISTS(SELECT 1 FROM orders o WHERE o.id=referral_rewards.order_id AND o.status NOT IN ('refunded','cancelled') AND NOT EXISTS(SELECT 1 FROM service_order_escrow e WHERE e.order_id=o.id AND e.state<>'released'))").bind(reward.id),
+   env.DB.prepare("UPDATE users SET balance=balance+(SELECT reward_amount FROM referral_rewards WHERE id=? AND status='paid') WHERE telegram_id=? AND changes()=1").bind(reward.id,reward.referrer_id),
+   env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,reward_amount,'referral_reward','referral_reward_'||id,'Реферальное вознаграждение за заказ #'||order_id FROM referral_rewards WHERE id=? AND status='paid' AND changes()=1 ON CONFLICT(reference) DO NOTHING").bind(reward.referrer_id,reward.id)
+  ]);
+ }
+ return (due.results||[]).length;
+}
+
 async function handleMessage(env, message) {
   if (!message.from || !message.chat) return;
   const firstStart = await env.DB.prepare("SELECT bot_started_at FROM users WHERE telegram_id=?").bind(Number(message.from.id)).first();
@@ -920,15 +933,7 @@ if(path==="/api/logout"&&request.method==="POST"){if(sessionHash)await env.DB.pr
    await env.DB.prepare("INSERT OR IGNORE INTO referral_codes(user_id,code) VALUES(?,?)").bind(user.telegram_id,code).run();
    link=await env.DB.prepare("SELECT code FROM referral_codes WHERE user_id=?").bind(user.telegram_id).first();
   }
-  await env.DB.prepare("UPDATE referral_rewards SET status='void' WHERE referrer_id=? AND status='pending' AND EXISTS(SELECT 1 FROM orders o WHERE o.id=referral_rewards.order_id AND o.status IN ('refunded','cancelled'))").bind(user.telegram_id).run();
-  const due=await env.DB.prepare("SELECT id,order_id,reward_amount FROM referral_rewards WHERE referrer_id=? AND status='pending' AND available_at<=CURRENT_TIMESTAMP AND EXISTS(SELECT 1 FROM orders o WHERE o.id=referral_rewards.order_id AND o.status NOT IN ('refunded','cancelled') AND NOT EXISTS(SELECT 1 FROM service_order_escrow e WHERE e.order_id=o.id AND e.state<>'released')) ORDER BY id ASC LIMIT 100").bind(user.telegram_id).all();
-  for(const reward of due.results||[]){
-   await env.DB.batch([
-    env.DB.prepare("UPDATE referral_rewards SET status='paid',paid_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND available_at<=CURRENT_TIMESTAMP AND EXISTS(SELECT 1 FROM orders o WHERE o.id=referral_rewards.order_id AND o.status NOT IN ('refunded','cancelled'))").bind(reward.id),
-    env.DB.prepare("UPDATE users SET balance=balance+(SELECT reward_amount FROM referral_rewards WHERE id=? AND status='paid') WHERE telegram_id=? AND changes()=1").bind(reward.id,user.telegram_id),
-    env.DB.prepare("INSERT INTO transactions(telegram_id,amount,type,reference,description) SELECT ?,reward_amount,'referral_reward','referral_reward_'||id,'Реферальное вознаграждение за заказ #'||order_id FROM referral_rewards WHERE id=? AND status='paid' AND changes()=1 ON CONFLICT(reference) DO NOTHING").bind(user.telegram_id,reward.id)
-   ]);
-  }
+  await releaseMatureReferralRewards(env,user.telegram_id);
   const [stats,invited,rewards]=await Promise.all([
    env.DB.prepare("SELECT COUNT(*) AS invited_count,(SELECT COUNT(*) FROM referral_rewards WHERE referrer_id=? AND status='paid') AS rewarded_orders,COALESCE((SELECT SUM(reward_amount) FROM referral_rewards WHERE referrer_id=? AND status='paid'),0) AS paid_total,COALESCE((SELECT SUM(reward_amount) FROM referral_rewards WHERE referrer_id=? AND status='pending'),0) AS pending_total FROM referrals WHERE referrer_id=?").bind(user.telegram_id,user.telegram_id,user.telegram_id,user.telegram_id).first(),
    env.DB.prepare("SELECT r.created_at,u.username,u.display_name,(SELECT COUNT(*) FROM orders o WHERE o.buyer_id=r.referred_id AND o.status NOT IN ('refunded','cancelled')) AS purchases FROM referrals r JOIN users u ON u.telegram_id=r.referred_id WHERE r.referrer_id=? ORDER BY r.created_at DESC LIMIT 50").bind(user.telegram_id).all(),
@@ -1760,6 +1765,7 @@ export default {
       const pendingVpn=await env.DB.prepare("SELECT order_id,buyer_id FROM vpn_subscription_deliveries JOIN orders ON orders.id=vpn_subscription_deliveries.order_id WHERE vpn_subscription_deliveries.status IN ('pending','failed') AND vpn_subscription_deliveries.attempts<100 AND vpn_subscription_deliveries.updated_at<=datetime('now','-5 minutes') ORDER BY vpn_subscription_deliveries.created_at ASC LIMIT 5").all();
       for(const row of pendingVpn.results||[]){try{const delivery=await ensureVpnSubscriptionDelivery(env,row.order_id);await send(env,row.buyer_id,"✅ ВАША WORLD VPN-ПОДПИСКА ГОТОВА\n\nСсылка для подключения:\n"+delivery.subscription_url+"\n\nДействует до: "+new Date(delivery.expires_at*1000).toLocaleString("ru-RU"),{inline_keyboard:[[{text:"🔗 Открыть VPN-подписку",url:delivery.subscription_url}]]}).catch(e=>console.error("vpn_buyer_notification_failed",row.order_id,String(e?.message||e)));}catch(e){console.error("vpn_delivery_retry_failed",row.order_id,String(e?.message||e));}}
     } catch(error) { console.error("vpn_delivery_outbox_failed",String(error?.message||error)); }
+    try { await releaseMatureReferralRewards(env); } catch(error) { console.error("referral_reward_release_failed",String(error?.message||error)); }
     if(!env.BOT_TOKEN)return;
     try {
       const pendingSellers=await env.DB.prepare("SELECT id,shop_name,telegram_username,categories,min_price,max_price,currency FROM seller_applications WHERE status='pending' AND owner_notified_at IS NULL ORDER BY created_at ASC LIMIT 10").all();
