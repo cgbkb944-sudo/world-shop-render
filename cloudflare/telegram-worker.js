@@ -513,7 +513,7 @@ async function handleMessage(env, message) {
   const firstStart = await env.DB.prepare("SELECT bot_started_at FROM users WHERE telegram_id=?").bind(Number(message.from.id)).first();
   const id = await upsertUser(env, message.from);
   const chatId = message.chat.id;
-  const startPayload = String(message.text || "").trim().split(/\\s+/)[1] || "";
+  const startPayload = String(message.text || "").trim().split(/\s+/)[1] || "";
   if (/^ref_[A-F0-9]{12}$/i.test(startPayload) && !firstStart?.bot_started_at) {
     const referralCode = startPayload.slice(4).toUpperCase();
     const referrer = await env.DB.prepare("SELECT user_id FROM referral_codes WHERE code=?").bind(referralCode).first();
