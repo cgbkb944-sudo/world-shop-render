@@ -127,7 +127,7 @@
   }
   input.addEventListener('input',()=>{input.style.height='54px';input.style.height=Math.min(input.scrollHeight,132)+'px';});
   input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();form.requestSubmit();}});
-  launch.onclick=()=>{panel.classList.toggle('open');if(panel.classList.contains('open'))loadTickets();};
+  launch.onclick=()=>{const url='https://t.me/world_tg_shop_support';if(tg&&typeof tg.openTelegramLink==='function')tg.openTelegramLink(url);else if(tg&&typeof tg.openLink==='function')tg.openLink(url);else window.location.href=url;};
   panel.querySelector('#wts-support-close').onclick=()=>panel.classList.remove('open');
   form.onsubmit=async e=>{
     e.preventDefault();const body=input.value.trim();if(!body||busy)return;
