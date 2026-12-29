@@ -169,11 +169,11 @@ async function loadReferrals(){
   document.getElementById('referral-invited').textContent=Number(s.invited_count||0);
   document.getElementById('referral-paid').textContent=rub(s.paid_total);
   document.getElementById('referral-pending').textContent=rub(s.pending_total);
-  document.getElementById('referral-orders').textContent=Number(s.rewarded_orders||0);
+  document.getElementById('referral-orders').textContent=Number(s.purchases_count||0);
   const invited=Array.isArray(d.invited)?d.invited:[];
   document.getElementById('referral-invited-list').innerHTML=invited.length?invited.map(x=>'<div class="data-row"><div><b>'+escapeHtml(x.username?'@'+x.username:(x.display_name||'Пользователь'))+'</b><small>'+Number(x.purchases||0)+' покупок · '+new Date(x.created_at).toLocaleString('ru-RU')+'</small></div></div>').join(''):'<p>Пока никто не зарегистрировался по ссылке.</p>';
   const rewards=Array.isArray(d.rewards)?d.rewards:[];
-  document.getElementById('referral-rewards-list').innerHTML=rewards.length?rewards.map(x=>'<div class="data-row"><div><b>Заказ #'+escapeHtml(x.order_id)+' · '+escapeHtml(x.status==='paid'?'Начислено':'Ожидает')+'</b><small>'+new Date(x.created_at).toLocaleString('ru-RU')+(x.available_at?' · доступно '+new Date(x.available_at).toLocaleString('ru-RU'):'')+'</small></div><strong>+'+rub(x.reward_amount)+'</strong></div>').join(''):'<p>Вознаграждений пока нет.</p>';
+  document.getElementById('referral-rewards-list').innerHTML=rewards.length?rewards.map(x=>'<div class="data-row"><div><b>Заказ #'+escapeHtml(x.order_id)+' · '+escapeHtml(x.status==='paid'?'Начислено':x.status==='void'?'Отменено':'Ожидает')+'</b><small>'+new Date(x.created_at).toLocaleString('ru-RU')+(x.available_at?' · доступно '+new Date(x.available_at).toLocaleString('ru-RU'):'')+'</small></div><strong>+'+rub(x.reward_amount)+'</strong></div>').join(''):'<p>Вознаграждений пока нет.</p>';
  }catch(e){link.value='';document.getElementById('referral-copy-status').textContent=e.message;}
 }
 async function copyReferralLink(){
